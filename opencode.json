@@ -1,0 +1,67 @@
+{
+    "$schema": "https://opencode.ai/config.json",
+    "permission": {
+        "edit": "ask",
+        "bash": {
+            "git status": "allow",
+            "ls": "allow",
+            "pwd": "allow",
+            "*": "ask"
+        }
+    },
+    "mcp": {
+        "puppeteer": {
+            "type": "local",
+            "command": [
+                "npx",
+                "-y",
+                "@modelcontextprotocol/server-puppeteer"
+            ],
+            "enabled": true
+        },
+        "sequential-thinking": {
+            "type": "local",
+            "command": [
+                "npx",
+                "-y",
+                "@modelcontextprotocol/server-sequential-thinking"
+            ],
+            "enabled": true
+        },
+        "context7": {
+            "type": "local",
+            "command": [
+                "npx",
+                "-y",
+                "@upstash/context7-mcp"
+            ],
+            "enabled": true
+        },
+        "git": {
+            "type": "local",
+            "command": [
+                "uvx",
+                "mcp-server-git"
+            ],
+            "enabled": true
+        },
+        "codacy": {
+            "type": "local",
+            "command": [
+                "npx",
+                "-y",
+                "@codacy/codacy-mcp@latest"
+            ],
+            "enabled": true
+        },
+        "Sequential Thinking": {
+            "type": "local",
+            "command": [
+                "npx",
+                "-y",
+                "@modelcontextprotocol/server-sequential-thinking"
+            ],
+            "enabled": true
+        }
+    }
+}
