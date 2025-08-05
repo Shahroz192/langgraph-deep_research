@@ -34,7 +34,7 @@ def generate_search_queries(state: ResearchState) -> ResearchState:
     """Generate search queries based on the research topic."""
     logger.info(f"Generating search queries for topic: {state['topic']}")
 
-    prompt = f"""Generate between 5-10 high-quality, specific search queries for researching the topic: {state['topic']}
+    prompt = f"""Generate 3-5 high-quality, specific search queries for researching the topic: {state['topic']}
     The queries should cover different aspects of the topic to ensure comprehensive research.
     Return only the queries, one per line."""
 

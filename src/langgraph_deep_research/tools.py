@@ -23,7 +23,7 @@ def search(query: str):
     try:
         logger.info(f"Searching for: {query}")
         ddgs = DDGS()
-        results = list(ddgs.text(query, max_results=10))
+        results = list(ddgs.text(query, max_results=3))
         formatted_results = [
             {"url": res.get("href", ""), "content": res.get("body", "")}
             for res in results
