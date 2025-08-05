@@ -1,0 +1,11 @@
+.env
+__pycache__/
+.venv/
+.gemini/
+.trae/
+.vscode/
+.windsurfrules
+.codacy/
+.windsurf/
+.ruff_cache/
+instance/
