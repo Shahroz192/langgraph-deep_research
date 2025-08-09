@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Deep Research Agent</title>
+    <link rel="stylesheet" href="/static/styles.css">
+</head>
+
+<body>
+    <div class="container">
+        <h1>Deep Research Agent</h1>
+        <form class="research-form" id="research-form">
+            <label for="topic-input" class="visually-hidden">Research topic</label>
+            <input type="text" id="topic-input" name="topic" placeholder="Enter your research topic..." required
+                autocomplete="off">
+            <button id="start-research-btn" type="submit">Start Research</button>
+        </form>
+
+        <div id="loading-indicator" style="display: none;" aria-live="polite" role="status">
+            <div class="spinner"></div>
+            <p>Researching... please wait.</p>
+        </div>
+
+        <div id="report-container" class="report-container" aria-live="polite"></div>
+    </div>
+
+    <!-- Include marked library for markdown rendering -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="/static/app.js"></script>
+</body>
+
+</html>

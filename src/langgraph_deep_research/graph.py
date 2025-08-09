@@ -1,14 +1,13 @@
 import os
-from dotenv import load_dotenv
-from .tools import search, scrape
-from langgraph.graph import StateGraph, START, END
-from typing import TypedDict, Annotated, List, Dict
-from langchain_core.messages import BaseMessage, HumanMessage
-from langgraph.graph.message import add_messages
-from langchain_google_genai import ChatGoogleGenerativeAI
 import logging
+from typing import Annotated, Dict, List, TypedDict
+from dotenv import load_dotenv
+from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from .tools import search, scrape
 
-# Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -41,7 +40,7 @@ def generate_search_queries(state: ResearchState) -> ResearchState:
     response = llm.invoke([HumanMessage(content=prompt)])
     queries = [q.strip() for q in response.content.split("\n") if q.strip()]
 
-    logger.info(f"Generated {len(queries)} queries")
+    logger.info(f"Generated queries: {queries}")
     return {"queries": queries}
 
 
@@ -49,13 +48,11 @@ def search_information(state: ResearchState) -> ResearchState:
     """Search for information using the generated queries."""
     queries = state["queries"]
     logger.info(f"Searching for information using {len(queries)} queries")
-
     all_results = []
     for query in queries:
         logger.info(f"Searching for: {query}")
         results = search.invoke(query)
         all_results.extend(results)
-
     unique_results = []
     seen_urls = set()
     for result in all_results:
@@ -128,12 +125,24 @@ def generate_report(state: ResearchState) -> ResearchState:
     5. Conclusion
     6. Sources (include all URLs from the research)
     
-    Format the report in Markdown with clear headings and subheadings."""
+    Format the report in Markdown with clear headings and subheadings.
+    Don't write any thing else other then these headings.
+    Don't use excessive new lines.
+    For topic related to Computer science, make report more technical and detailed and information rich.
+    For topic related to Business, make report more business oriented and detailed.
+    For topic related to Health, make report more health oriented and detailed.
+    For topic related to Science, make report more scientific and detailed.
+    For topic related to Technology, make report more technology oriented and detailed.
+    """
 
-    response = llm.invoke([HumanMessage(content=prompt)])
+    response = llm.stream([HumanMessage(content=prompt)])
+    report = ""
+    for chunk in response:
+        report += chunk.content
+        print(chunk.content, end="")
 
     logger.info("Final report generated")
-    return {"report": response.content}
+    return {"report": report}
 
 
 def create_agent():
@@ -159,9 +168,3 @@ def create_agent():
 
     logger.info("Research agent graph created and compiled")
     return compiled_graph
-
-
-# Keep the old function name for backward compatibility
-def deep_research_agent():
-    """Deprecated: Use create_agent instead."""
-    return create_agent()

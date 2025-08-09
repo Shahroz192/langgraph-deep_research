@@ -13,11 +13,17 @@ dependencies = [
     "python-dotenv>=1.1.1",
     "beautifulsoup4>=4.13.4",
     "ddgs>=9.5.1",
+    # >=0.24.0 is the first series tested with Python 3.11 and Pydantic v2-compatible FastAPI
+    "uvicorn[standard]>=0.24.0",
+    "pydantic>=2.0.0",
+    "python-multipart>=0.0.6",
 ]
 
 
 [project.scripts]
 deep-research = "langgraph_deep_research.main:main"
+deep-research-server = "langgraph_deep_research.server:main"
+
 
 [build-system]
 requires = ["hatchling"]

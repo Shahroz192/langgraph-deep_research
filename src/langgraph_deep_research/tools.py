@@ -1,12 +1,11 @@
-from ddgs import DDGS
-from bs4 import BeautifulSoup
-import requests
-from langchain_core.tools import tool
 import logging
+import requests
+from bs4 import BeautifulSoup
+from ddgs import DDGS
+from langchain_core.tools import tool
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+logger.addHandler(logging.NullHandler())
 
 
 @tool("web_search")
@@ -22,14 +21,14 @@ def search(query: str):
     """
     try:
         logger.info(f"Searching for: {query}")
-        ddgs = DDGS()
-        results = list(ddgs.text(query, max_results=3))
-        formatted_results = [
-            {"url": res.get("href", ""), "content": res.get("body", "")}
-            for res in results
-        ]
-        logger.info(f"Found {len(formatted_results)} results")
-        return formatted_results
+        with DDGS() as ddgs:
+            results = list(ddgs.text(query, max_results=3))
+            formatted_results = [
+                {"url": res.get("href", ""), "content": res.get("body", "")}
+                for res in results
+            ]
+            logger.info(f"Found {len(formatted_results)} results")
+            return formatted_results
     except Exception as e:
         logger.error(f"Error during search: {e}")
         return []
@@ -52,18 +51,14 @@ def scrape(url: str):
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
         }
-
         response = requests.get(url, timeout=10, headers=headers)
         response.raise_for_status()
-
         soup = BeautifulSoup(response.content, "html.parser")
         for script_or_style in soup(["script", "style"]):
             script_or_style.decompose()
 
         text = soup.get_text()
-        # code to remove extra new lines
         lines = (line.strip() for line in text.splitlines())
-        # code to remove extra spaces
         chunks = (phrase.strip() for line in lines for phrase in line.split("  "))
         cleaned_text = "\n".join(chunk for chunk in chunks if chunk)
 

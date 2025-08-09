@@ -2,6 +2,8 @@
 __pycache__/
 .venv/
 .gemini/
+.qwen/
+.kilocode/
 .trae/
 .vscode/
 .windsurfrules
@@ -9,3 +11,7 @@ __pycache__/
 .windsurf/
 .ruff_cache/
 instance/
+.kilocode/
+AGENTS.md
+GEMINI.md
+QWEN.md
