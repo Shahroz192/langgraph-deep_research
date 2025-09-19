@@ -1,6 +1,10 @@
+--index-url https://download.pytorch.org/whl/cu118
+torch
+torchvision
+torchaudio
 langchain>=0.3.27
 langgraph>=0.6.3
-langchain-google-genai>=2.1.8
+langchain-cerebras>=0.1.0
 fastapi>=0.116.1
 python-dotenv>=1.1.1
 beautifulsoup4>=4.13.4
@@ -8,3 +12,9 @@ ddgs>=9.5.1
 uvicorn[standard]>=0.12.0
 pydantic>=2.0.0
 python-multipart>=0.0.6
+sentence-transformers>=3.0.0
+scikit-learn>=1.5.0
+numpy>=1.24.0
+markdown>=3.4.1
+structlog>=24.1.0
+bleach>=6.0.0

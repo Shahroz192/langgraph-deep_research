@@ -5,6 +5,7 @@ __pycache__/
 .qwen/
 .kilocode/
 .trae/
+.traycer/
 .vscode/
 .windsurfrules
 .codacy/
@@ -12,6 +13,7 @@ __pycache__/
 .ruff_cache/
 instance/
 .kilocode/
-AGENTS.md
-GEMINI.md
+uv.*
+opencode.json
 QWEN.md
+workspace/
