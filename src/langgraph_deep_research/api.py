@@ -145,11 +145,9 @@ def research_generator(topic: str, client_id: str = None):
                             )
                         )
 
-                # Keep track of the final result
                 if "report" in chunk:
                     final_result = chunk
 
-        # If we didn't get a final result from streaming, invoke directly
         if final_result is None:
             final_result = agent.invoke(initial_state, config={"recursion_limit": 100})
 
@@ -197,7 +195,9 @@ async def research(request: ResearchRequest):
         if request.client_id:
             final_result = None
             # Use streaming to get updates as they happen
-            for chunk in agent.stream(initial_state, stream_mode="updates"):
+            for chunk in agent.stream(
+                initial_state, stream_mode="updates", config={"recursion_limit": 100}
+            ):
                 # Process each chunk/update
                 if isinstance(chunk, dict):
                     # Look for progress updates in the chunk
@@ -242,15 +242,11 @@ async def research(request: ResearchRequest):
                     if "report" in chunk:
                         final_result = chunk
 
-            # If we didn't get a final result from streaming, invoke directly
             if final_result is None:
-                # Increase recursion limit to prevent GRAPH_RECURSION_LIMIT error
                 final_result = agent.invoke(
                     initial_state, config={"recursion_limit": 100}
                 )
         else:
-            # No client_id provided, use regular invoke
-            # Increase recursion limit to prevent GRAPH_RECURSION_LIMIT error
             final_result = agent.invoke(initial_state, config={"recursion_limit": 100})
 
         # Store research in history
@@ -473,4 +469,6 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(
+        "langgraph_deep_research.api:app", host="0.0.0.0", port=8000, reload=True
+    )
