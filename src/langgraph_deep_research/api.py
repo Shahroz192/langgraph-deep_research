@@ -1,10 +1,8 @@
 import os
 import logging
-import asyncio
 import threading
-import json
 from datetime import datetime
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -27,7 +25,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://localhost:8000"],
     allow_credentials=True,
-    allow_methods=["GET", "POST", "WebSocket"],
+    allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
@@ -40,9 +38,6 @@ from collections import OrderedDict
 MAX_HISTORY_ENTRIES = 100  # Maximum number of research history entries to keep
 research_history_lock = threading.Lock()
 research_history = OrderedDict()  # Using OrderedDict for LRU behavior
-
-# Store active WebSocket connections for progress updates
-active_connections = {}
 
 
 def get_history(research_id):
@@ -73,7 +68,6 @@ def clear_history():
 
 class ResearchRequest(BaseModel):
     topic: str = Field(..., description="The research topic to investigate")
-    client_id: str = Field(None, description="Client ID for WebSocket progress updates")
 
 
 class ResearchResponse(BaseModel):
@@ -92,84 +86,6 @@ async def root():
 @app.get("/health")
 async def health_check():
     return {"status": "healthy", "timestamp": datetime.now()}
-
-
-def research_generator(topic: str, client_id: str = None):
-    """Generator function that yields research updates as they happen."""
-    try:
-        logger.info(f"Starting research for topic: {topic}")
-        agent = create_agent()
-
-        # Send initial progress update
-        if client_id and client_id in active_connections:
-            asyncio.create_task(
-                active_connections[client_id].send_text(
-                    json.dumps(
-                        {"type": "progress", "message": "Starting research process..."}
-                    )
-                )
-            )
-
-        initial_state = {
-            "topic": topic,
-        }
-
-        # Use streaming to get updates as they happen
-        final_result = None
-        for chunk in agent.stream(
-            initial_state, stream_mode="updates", config={"recursion_limit": 100}
-        ):
-            # Process each chunk/update
-            if isinstance(chunk, dict):
-                # Look for progress updates in the chunk
-                if "progress_updates" in chunk:
-                    progress_updates = chunk["progress_updates"]
-                    if isinstance(progress_updates, list) and len(progress_updates) > 0:
-                        latest_update = progress_updates[-1] if progress_updates else ""
-                        if client_id and client_id in active_connections:
-                            asyncio.create_task(
-                                active_connections[client_id].send_text(
-                                    json.dumps(
-                                        {"type": "progress", "message": latest_update}
-                                    )
-                                )
-                            )
-
-                # Look for research phase information
-                if "research_phase" in chunk:
-                    phase = chunk["research_phase"]
-                    if client_id and client_id in active_connections:
-                        asyncio.create_task(
-                            active_connections[client_id].send_text(
-                                json.dumps({"type": "phase", "phase": phase})
-                            )
-                        )
-
-                if "report" in chunk:
-                    final_result = chunk
-
-        if final_result is None:
-            final_result = agent.invoke(initial_state, config={"recursion_limit": 100})
-
-        # Send completion message
-        if client_id and client_id in active_connections:
-            asyncio.create_task(
-                active_connections[client_id].send_text(
-                    json.dumps({"type": "complete", "message": "Research completed"})
-                )
-            )
-
-        yield final_result
-
-    except Exception as e:
-        logger.error(f"Error processing research for topic {topic}: {str(e)}")
-        if client_id and client_id in active_connections:
-            asyncio.create_task(
-                active_connections[client_id].send_text(
-                    json.dumps({"type": "error", "message": str(e)})
-                )
-            )
-        raise e
 
 
 @app.post("/research", response_model=ResearchResponse)
@@ -191,63 +107,8 @@ async def research(request: ResearchRequest):
             "topic": request.topic,
         }
 
-        # If client_id is provided, use streaming with progress updates
-        if request.client_id:
-            final_result = None
-            # Use streaming to get updates as they happen
-            for chunk in agent.stream(
-                initial_state, stream_mode="updates", config={"recursion_limit": 100}
-            ):
-                # Process each chunk/update
-                if isinstance(chunk, dict):
-                    # Look for progress updates in the chunk
-                    if "progress_updates" in chunk:
-                        progress_updates = chunk["progress_updates"]
-                        if (
-                            isinstance(progress_updates, list)
-                            and len(progress_updates) > 0
-                        ):
-                            latest_update = (
-                                progress_updates[-1] if progress_updates else ""
-                            )
-                            # Send progress update through WebSocket
-                            if request.client_id in active_connections:
-                                try:
-                                    await active_connections[
-                                        request.client_id
-                                    ].send_text(
-                                        json.dumps(
-                                            {
-                                                "type": "progress",
-                                                "message": latest_update,
-                                            }
-                                        )
-                                    )
-                                except Exception as e:
-                                    logger.error(f"Error sending progress update: {e}")
-
-                    # Look for research phase information
-                    if "research_phase" in chunk:
-                        phase = chunk["research_phase"]
-                        # Send phase update through WebSocket
-                        if request.client_id in active_connections:
-                            try:
-                                await active_connections[request.client_id].send_text(
-                                    json.dumps({"type": "phase", "phase": phase})
-                                )
-                            except Exception as e:
-                                logger.error(f"Error sending phase update: {e}")
-
-                    # Keep track of the final result
-                    if "report" in chunk:
-                        final_result = chunk
-
-            if final_result is None:
-                final_result = agent.invoke(
-                    initial_state, config={"recursion_limit": 100}
-                )
-        else:
-            final_result = agent.invoke(initial_state, config={"recursion_limit": 100})
+        # Run the agent to get the final result
+        final_result = agent.invoke(initial_state, config={"recursion_limit": 100})
 
         # Store research in history
         research_data = {
@@ -266,16 +127,6 @@ async def research(request: ResearchRequest):
         return ResearchResponse(report=final_result["report"], research_id=research_id)
     except Exception as e:
         logger.error(f"Error processing research for topic {request.topic}: {str(e)}")
-        # Send error through WebSocket if client_id is provided
-        if request.client_id and request.client_id in active_connections:
-            try:
-                await active_connections[request.client_id].send_text(
-                    json.dumps({"type": "error", "message": str(e)})
-                )
-            except Exception as websocket_error:
-                logger.error(
-                    f"Error sending error update through WebSocket: {websocket_error}"
-                )
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -400,70 +251,6 @@ async def export_research(research_id: str, format: str = "markdown"):
             status_code=400,
             detail="Unsupported format. Supported formats: markdown, html",
         )
-
-
-# WebSocket for real-time progress updates
-class ConnectionManager:
-    def __init__(self):
-        self.active_connections: dict[str, WebSocket] = {}
-        self._lock = asyncio.Lock()
-
-    async def connect(self, client_id: str, websocket: WebSocket):
-        await websocket.accept()
-        async with self._lock:
-            self.active_connections[client_id] = websocket
-
-    async def disconnect(self, client_id: str):
-        async with self._lock:
-            if client_id in self.active_connections:
-                del self.active_connections[client_id]
-
-    async def send_message(self, client_id: str, message: str):
-        async with self._lock:
-            if client_id in self.active_connections:
-                try:
-                    await self.active_connections[client_id].send_text(message)
-                except Exception as e:
-                    logger.error(
-                        f"Error sending message to websocket for client {client_id}: {e}"
-                    )
-                    del self.active_connections[client_id]
-
-    async def broadcast(self, message: str):
-        async with self._lock:
-            disconnected_clients = []
-            for client_id, websocket in self.active_connections.items():
-                try:
-                    await websocket.send_text(message)
-                except Exception as e:
-                    logger.error(
-                        f"Error broadcasting message to websocket for client {client_id}: {e}"
-                    )
-                    disconnected_clients.append(client_id)
-
-            # Remove disconnected clients
-            for client_id in disconnected_clients:
-                if client_id in self.active_connections:
-                    del self.active_connections[client_id]
-
-
-manager = ConnectionManager()
-
-
-@app.websocket("/ws/{client_id}")
-async def websocket_endpoint(websocket: WebSocket, client_id: str):
-    await manager.connect(client_id, websocket)
-    # Store the connection globally for progress updates
-    active_connections[client_id] = websocket
-    try:
-        while True:
-            data = await websocket.receive_text()
-            await manager.send_message(client_id, f"You wrote: {data}")
-    except WebSocketDisconnect:
-        await manager.disconnect(client_id)
-        if client_id in active_connections:
-            del active_connections[client_id]
-        await manager.broadcast(f"Client {client_id} left the chat")
 
 
 if __name__ == "__main__":

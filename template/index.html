@@ -1,40 +1,41 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Deep Research Agent</title>
     <link rel="stylesheet" href="/static/styles.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
 </head>
-
 <body>
-    <div class="container">
-        <h1>Deep Research Agent</h1>
-        <form class="research-form" id="research-form">
-            <label for="topic-input" class="visually-hidden">Research topic</label>
-            <input type="text" id="topic-input" name="topic" placeholder="Enter your research topic..." required
-                autocomplete="off">
-            <button id="start-research-btn" type="submit">Start Research</button>
-        </form>
+    <div class="main-container">
+        <div class="content-wrapper">
+            <h1 class="main-title">Deep Research Agent</h1>
+            <p class="subtitle">Your AI-powered research assistant</p>
+            
+            <div class="search-form-wrapper">
+                <input type="text" id="topic-input" class="search-input" placeholder="Ask a research question...">
+                <button id="start-research-btn" class="send-btn" aria-label="Send">
+                    <span class="icon">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M22 2L11 13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 2L15 22L11 13L2 9L22 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    </span>
+                    <span class="spinner"></span>
+                </button>
+            </div>
 
-        <div id="loading-indicator" style="display: none;" aria-live="polite" role="status">
-            <div class="spinner"></div>
-            <p>Researching... please wait.</p>
+            <p class="disclaimer">Deep Research Agent can make mistakes. Consider checking important information.</p>
         </div>
-
-        <div id="export-options" style="display: none; margin-top: 20px;">
-            <h3>Export Report</h3>
-            <button id="export-markdown" class="export-btn">Export as Markdown</button>
-            <button id="export-html" class="export-btn">Export as HTML</button>
+        
+        <!-- Hidden elements needed for JS functionality -->
+        <div id="chat-container" style="display: none;">
+             <main id="chat-history"></main>
         </div>
-
-        <div id="report-container" class="report-container" aria-live="polite"></div>
+        <button id="new-chat-btn" style="display: none;"></button>
     </div>
 
-    <!-- Include marked library for markdown rendering -->
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="/static/app.js"></script>
 </body>
-
 </html>

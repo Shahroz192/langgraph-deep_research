@@ -75,11 +75,9 @@ class ResearchState(TypedDict):
     research_depth: str
     max_workers: int
     min_relevance_score: float
-    progress_updates: List[str]
     research_history: List[Dict]
     source_credibility: Dict[str, float]
     complexity_score: float
-    research_phase: str
     error_logs: List[str]
     intermediate_results: Dict[str, any]
     needs_more_research: bool
@@ -147,15 +145,11 @@ def generate_search_queries(state: ResearchState) -> ResearchState:
         state["topic"], research_depth
     )
 
-    progress_update = f"Assessed topic complexity: {complexity_score:.2f}. Research depth set to: {research_depth}"
-
     logger.info(f"Generated queries: {queries}")
     return {
         "queries": queries,
         "complexity_score": complexity_score,
         "research_depth": research_depth,
-        "progress_updates": [progress_update],
-        "research_phase": "query_generation",
         "iteration_count": 0,
     }
 
@@ -168,8 +162,6 @@ def refine_search_queries(state: ResearchState) -> ResearchState:
     topic = state["topic"]
     all_findings = " ".join(findings)
     iteration_count = state.get("iteration_count", 0) + 1
-
-    progress_update = f"Refining search queries based on {len(findings)} findings (Iteration {iteration_count})"
 
     prompt = f"""Based on the research topic "{topic}" and the following findings:
     {all_findings}
@@ -187,8 +179,6 @@ def refine_search_queries(state: ResearchState) -> ResearchState:
     logger.info(f"Refined queries: {refined_queries}")
     return {
         "queries": refined_queries,
-        "progress_updates": state.get("progress_updates", []) + [progress_update],
-        "research_phase": "query_refinement",
         "iteration_count": iteration_count,
     }
 
@@ -197,8 +187,6 @@ def search_information(state: ResearchState) -> ResearchState:
     """Search for information using the generated queries."""
     queries = state["queries"]
     logger.info(f"Searching for information using {len(queries)} queries")
-
-    progress_update = f"Searching for information using {len(queries)} queries"
 
     try:
         results = search_parallel(queries)
@@ -216,9 +204,7 @@ def search_information(state: ResearchState) -> ResearchState:
     logger.info(f"Found {len(results)} unique results")
     return {
         "articles": {result["url"]: result["content"] for result in results},
-        "progress_updates": state.get("progress_updates", []) + [progress_update],
         "research_history": state.get("research_history", []) + [research_entry],
-        "research_phase": "search",
     }
 
 
@@ -226,8 +212,6 @@ def scrape_articles(state: ResearchState) -> ResearchState:
     """Scrape full content from the found articles."""
     articles = state["articles"]
     logger.info(f"Scraping content from {len(articles)} articles")
-
-    progress_update = f"Scraping content from {len(articles)} articles"
 
     urls = list(articles.keys())
 
@@ -266,9 +250,7 @@ def scrape_articles(state: ResearchState) -> ResearchState:
     return {
         "articles": final_content,
         "source_credibility": source_credibility,
-        "progress_updates": state.get("progress_updates", []) + [progress_update],
         "research_history": state.get("research_history", []) + [research_entry],
-        "research_phase": "scraping",
     }
 
 
@@ -281,8 +263,6 @@ def filter_and_score_articles(state: ResearchState) -> ResearchState:
     logger.info(
         f"Filtering and scoring {len(articles)} articles for relevance to topic: {topic}"
     )
-
-    progress_update = f"Filtering and scoring {len(articles)} articles for relevance"
 
     articles_content = {
         url: data.get("content", "") if isinstance(data, dict) else data
@@ -328,9 +308,7 @@ def filter_and_score_articles(state: ResearchState) -> ResearchState:
     logger.info(f"Filtered to {len(filtered_content_with_metadata)} relevant articles")
     return {
         "articles": filtered_content_with_metadata,
-        "progress_updates": state.get("progress_updates", []) + [progress_update],
         "research_history": state.get("research_history", []) + [research_entry],
-        "research_phase": "filtering",
     }
 
 
@@ -338,8 +316,6 @@ def summarize_article(state: ResearchState) -> ResearchState:
     """Generate summaries for scraped articles using pre-summarization."""
     articles = state["articles"]
     logger.info("Generating summaries for articles")
-
-    progress_update = f"Generating summaries for {len(articles)} articles"
 
     article_summaries = {}
 
@@ -373,8 +349,6 @@ def summarize_article(state: ResearchState) -> ResearchState:
     logger.info("Article summarization completed")
     return {
         "article_summaries": article_summaries,
-        "progress_updates": state.get("progress_updates", []) + [progress_update],
-        "research_phase": "summarization",
     }
 
 
@@ -384,8 +358,6 @@ def analyze_findings(state: ResearchState) -> ResearchState:
     article_summaries = state.get("article_summaries", {})
     topic = state["topic"]
     logger.info("Analyzing findings from scraped articles")
-
-    progress_update = f"Analyzing findings from {len(articles)} articles"
 
     all_content = []
     for url, article in articles.items():
@@ -423,9 +395,7 @@ def analyze_findings(state: ResearchState) -> ResearchState:
     logger.info("Analysis completed")
     return {
         "findings": findings,
-        "progress_updates": state.get("progress_updates", []) + [progress_update],
         "research_history": state.get("research_history", []) + [research_entry],
-        "research_phase": "analysis",
     }
 
 
@@ -435,9 +405,6 @@ def generate_report(state: ResearchState) -> ResearchState:
     topic = state["topic"]
     articles = state.get("articles", {})
     logger.info(f"Generating final report on: {topic}")
-
-    # Add progress update
-    progress_update = f"Generating final report on: {topic}"
 
     prompt = f"""Create a comprehensive research report on the topic: {topic}
     
@@ -493,9 +460,7 @@ def generate_report(state: ResearchState) -> ResearchState:
 
     return {
         "report": report,
-        "progress_updates": state.get("progress_updates", []) + [progress_update],
         "research_history": state.get("research_history", []) + [research_entry],
-        "research_phase": "report_generation",
     }
 
 
@@ -546,13 +511,9 @@ def assess_topic_complexity_node(state: ResearchState) -> ResearchState:
     complexity_score = assess_topic_complexity(state["topic"])
     research_depth = determine_research_depth(complexity_score)
 
-    progress_update = f"Assessed topic complexity: {complexity_score:.2f}. Research depth set to: {research_depth}"
-
     return {
         "complexity_score": complexity_score,
         "research_depth": research_depth,
-        "progress_updates": state.get("progress_updates", []) + [progress_update],
-        "research_phase": "complexity_assessment",
     }
 
 
@@ -609,12 +570,8 @@ def categorize_sources_node(state: ResearchState) -> ResearchState:
         else:
             source_categories["other"].append(url)
 
-    progress_update = f"Categorized {len(articles)} sources: {len(source_categories['academic'])} academic, {len(source_categories['news'])} news, {len(source_categories['blogs'])} blogs, {len(source_categories['technical'])} technical"
-
     return {
         "source_categories": source_categories,
-        "progress_updates": state.get("progress_updates", []) + [progress_update],
-        "research_phase": "source_categorization",
     }
 
 
@@ -649,14 +606,8 @@ def extract_key_insights_node(state: ResearchState) -> ResearchState:
         logger.error(f"Error extracting key insights: {e}")
         key_insights = "Error occurred during key insights extraction."
 
-    progress_update = (
-        f"Extracted key insights from {len(article_summaries)} article summaries"
-    )
-
     return {
         "key_insights": key_insights,
-        "progress_updates": state.get("progress_updates", []) + [progress_update],
-        "research_phase": "insights_extraction",
     }
 
 
