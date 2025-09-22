@@ -15,6 +15,7 @@ venv/
 instance/
 .kilocode/
 uv.*
+.pytest_cache/
 opencode.json
 QWEN.md
 workspace/
