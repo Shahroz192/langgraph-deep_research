@@ -2,6 +2,10 @@ import os
 import logging
 import threading
 from datetime import datetime
+import asyncio
+import json
+from queue import Queue
+from fastapi.responses import StreamingResponse
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
@@ -14,6 +18,20 @@ import bleach
 from langgraph_deep_research.graph import create_agent
 
 logger = logging.getLogger(__name__)
+
+# --- Queue for logging ---
+log_queue = Queue()
+
+
+class QueueHandler(logging.Handler):
+    def emit(self, record):
+        log_queue.put(self.format(record))
+
+
+# Add the handler to the root logger
+root_logger = logging.getLogger()
+root_logger.addHandler(QueueHandler())
+
 
 app = FastAPI(
     title="Deep Research API",
@@ -29,8 +47,17 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization"],
 )
 
-static_files_path = os.path.join(os.path.dirname(__file__), "..", "..", "template")
-app.mount("/static", StaticFiles(directory=static_files_path), name="static")
+# --- Static files ---
+static_dir = os.path.join(os.path.dirname(__file__), "..", "..", "static")
+template_dir = os.path.join(os.path.dirname(__file__), "..", "..", "template")
+
+app.mount("/static", StaticFiles(directory=static_dir), name="static")
+
+
+@app.get("/")
+async def root():
+    return FileResponse(os.path.join(template_dir, "index.html"))
+
 
 from collections import OrderedDict
 
@@ -70,25 +97,12 @@ class ResearchRequest(BaseModel):
     topic: str = Field(..., description="The research topic to investigate")
 
 
-class ResearchResponse(BaseModel):
-    report: str
-    research_id: str
-
-
-@app.get("/")
-async def root():
-    html_path = os.path.join(static_files_path, "index.html")
-    if not os.path.exists(html_path):
-        raise HTTPException(status_code=404, detail="HTML file not found")
-    return FileResponse(html_path)
-
-
 @app.get("/health")
 async def health_check():
     return {"status": "healthy", "timestamp": datetime.now()}
 
 
-@app.post("/research", response_model=ResearchResponse)
+@app.post("/research")
 async def research(request: ResearchRequest):
     # Check if CEREBRAS_API_KEY is set
     if not os.getenv("CEREBRAS_API_KEY"):
@@ -98,36 +112,86 @@ async def research(request: ResearchRequest):
             detail="CEREBRAS_API_KEY environment variable is not set. Please configure your Cerebras API key.",
         )
 
-    try:
-        logger.info(f"Starting research for topic: {request.topic}")
-        agent = create_agent()
-        research_id = str(uuid.uuid4())
+    research_id = str(uuid.uuid4())
 
-        initial_state = {
-            "topic": request.topic,
-        }
+    async def research_stream():
+        # --- Create a queue for this specific request ---
+        log_queue = asyncio.Queue()
 
-        # Run the agent to get the final result
-        final_result = agent.invoke(initial_state, config={"recursion_limit": 100})
+        # --- Custom handler for this request ---
+        class RequestHandler(logging.Handler):
+            def emit(self, record):
+                log_queue.put_nowait(self.format(record))
 
-        # Store research in history
-        research_data = {
-            "topic": request.topic,
-            "report": final_result["report"],
-            "timestamp": datetime.now().isoformat(),
-            "progress_updates": final_result.get("progress_updates", []),
-            "research_history": final_result.get("research_history", []),
-            "source_credibility": final_result.get("source_credibility", {}),
-            "complexity_score": final_result.get("complexity_score", 0),
-            "research_depth": final_result.get("research_depth", "normal"),
-        }
-        add_history_entry(research_id, research_data)
+        # --- Add the handler to the root logger ---
+        root_logger = logging.getLogger()
+        handler = RequestHandler()
+        root_logger.addHandler(handler)
 
-        logger.info(f"Research completed for topic: {request.topic}")
-        return ResearchResponse(report=final_result["report"], research_id=research_id)
-    except Exception as e:
-        logger.error(f"Error processing research for topic {request.topic}: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        def run_research():
+            try:
+                logger.info(f"Starting research for topic: {request.topic}")
+                agent = create_agent()
+
+                initial_state = {
+                    "topic": request.topic,
+                }
+
+                # Run the agent to get the final result
+                final_result = agent.invoke(
+                    initial_state, config={"recursion_limit": 100}
+                )
+
+                # Store research in history
+                research_data = {
+                    "topic": request.topic,
+                    "report": final_result["report"],
+                    "timestamp": datetime.now().isoformat(),
+                    "progress_updates": final_result.get("progress_updates", []),
+                    "research_history": final_result.get("research_history", []),
+                    "source_credibility": final_result.get("source_credibility", {}),
+                    "complexity_score": final_result.get("complexity_score", 0),
+                    "research_depth": final_result.get("research_depth", "normal"),
+                }
+                add_history_entry(research_id, research_data)
+
+                logger.info(f"Research completed for topic: {request.topic}")
+                # --- Send the final report ---
+                report_data = {"report": final_result["report"]}
+                log_queue.put_nowait(
+                    f"event: report\ndata: {json.dumps(report_data)}\n\n"
+                )
+
+            except Exception as e:
+                logger.error(
+                    f"Error processing research for topic {request.topic}: {str(e)}"
+                )
+                error_data = {"error": str(e)}
+                log_queue.put_nowait(
+                    f"event: error\ndata: {json.dumps(error_data)}\n\n"
+                )
+            finally:
+                # --- Signal the end of the stream ---
+                log_queue.put_nowait(None)
+                # --- Remove the handler ---
+                root_logger.removeHandler(handler)
+
+        # --- Run the research in a background thread ---
+        threading.Thread(target=run_research).start()
+
+        # --- Stream the logs ---
+        while True:
+            log_message = await log_queue.get()
+            if log_message is None:
+                break
+            if "event:" in log_message:
+                yield log_message
+            else:
+                log_data = {"log": log_message}
+                yield f"event: log\ndata: {json.dumps(log_data)}\n\n"
+            await asyncio.sleep(0.1)
+
+    return StreamingResponse(research_stream(), media_type="text/event-stream")
 
 
 @app.get("/research/{research_id}")
