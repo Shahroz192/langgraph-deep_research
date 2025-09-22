@@ -1,9 +1,5 @@
 # LangGraph Deep Research Agent
 
-[![Build Status](...)](...)
-[![Version](...)](...)
-[![License](...)](...)
-
 ## Description
 
 An AI-powered research assistant that automates the process of researching topics using LangGraph, Cerebras (Qwen), and DuckDuckGo.
@@ -44,7 +40,7 @@ This tool automatically generates search queries, searches the web, scrapes cont
 ### Clone
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/shahroz192/langgraph-deep-research.git
 cd langgraph-deep-research
 ```
 
@@ -58,7 +54,7 @@ uv pip install -r requirements.txt
 
 Create a `.env` file in the root of the project and add your Cerebras API key:
 
-```
+```env
 CEREBRAS_API_KEY=your_api_key_here
 ```
 
@@ -76,7 +72,7 @@ deep-research "your research topic"
 uvicorn src.langgraph_deep_research.api:app --reload
 ```
 
-Then open http://localhost:8000 in your browser.
+Then open <http://localhost:8000> in your browser.
 
 ## Running Tests
 
