@@ -41,6 +41,11 @@ document.addEventListener("DOMContentLoaded", () => {
         const reportContainer = createReportContainer();
         reportContainer.innerHTML = marked.parse(report);
         
+        // Hide welcome message when report is displayed
+        const welcomeMessage = document.getElementById("welcome-message");
+        if (welcomeMessage) {
+            welcomeMessage.style.display = "none";
+        }
     };
 
     /**
@@ -50,8 +55,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const displayError = (message) => {
         const reportContainer = createReportContainer();
         reportContainer.innerHTML = `<p class="error">${message}</p>`;
+        
+        // Hide welcome message when error is displayed
+        const welcomeMessage = document.getElementById("welcome-message");
+        if (welcomeMessage) {
+            welcomeMessage.style.display = "none";
+        }
     };
     
+    const stopResearch = () => {
+        if (abortController) {
+            abortController.abort();
+            resetUI();
+        }
+    };
+
     /**
      * Handles the research form submission.
      */
@@ -61,12 +79,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
         startResearchBtn.disabled = true;
         startResearchBtn.classList.add('loading');
+        // Change button icon to stop
+        const iconSpan = startResearchBtn.querySelector('.icon');
+        if (iconSpan) {
+            iconSpan.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="6" y="6" width="12" height="12" stroke="currentColor" stroke-width="2"/></svg>';
+        }
         topicInput.disabled = true;
         logWrapper.style.display = "block";
         latestLog.textContent = "";
         logHistory.innerHTML = "";
         logMessages = [];
-        document.getElementById("welcome-message").style.display = "none"; // Hide welcome message
         
         abortController = new AbortController();
 
@@ -129,6 +151,11 @@ document.addEventListener("DOMContentLoaded", () => {
     const resetUI = () => {
         startResearchBtn.disabled = false;
         startResearchBtn.classList.remove('loading');
+        // Revert button icon to original arrow
+        const iconSpan = startResearchBtn.querySelector('.icon');
+        if (iconSpan) {
+            iconSpan.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M22 2L11 13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 2L15 22L11 13L2 9L22 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        }
         topicInput.disabled = false;
         abortController = null;
         logWrapper.style.display = "none";
@@ -151,12 +178,30 @@ document.addEventListener("DOMContentLoaded", () => {
         logHistory.style.display = isHidden ? "block" : "none";
     });
 
-    startResearchBtn.addEventListener("click", handleResearchSubmit);
+    startResearchBtn.addEventListener("click", () => {
+        if (abortController) {
+            stopResearch();
+        } else {
+            handleResearchSubmit();
+        }
+    });
     
     topicInput.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             handleResearchSubmit();
         }
+    });
+
+    // Add event listeners for prompt pills
+    const promptPills = document.querySelectorAll('.prompt-pill');
+    promptPills.forEach(pill => {
+        pill.addEventListener('click', () => {
+            const prompt = pill.getAttribute('data-prompt');
+            if (prompt) {
+                topicInput.value = prompt;
+                handleResearchSubmit();
+            }
+        });
     });
 });

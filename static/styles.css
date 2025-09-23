@@ -1,7 +1,7 @@
 :root {
     --background-color: #f8f9fa;
     --primary-text-color: #212529;
-    --secondary-text-color: #6c757d;
+    --secondary-text-color: #495057;
     --input-bg-color: #fff;
     --input-border-color: #dee2e6;
     --input-focus-border: #80bdff;
@@ -201,4 +201,29 @@ body {
     padding: 20px;
     margin-top: 20px;
     text-align: left;
+}
+
+/* Prompt Pills */
+.prompt-pills {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 10px;
+    margin-bottom: 20px;
+    flex-wrap: wrap;
+}
+
+.prompt-pill {
+    background-color: #e9ecef;
+    border: 1px solid #ced4da;
+    border-radius: 20px;
+    padding: 5px 15px;
+    font-size: 0.9rem;
+    cursor: pointer;
+    transition: background-color 0.2s, border-color 0.2s;
+}
+
+.prompt-pill:hover {
+    background-color: #d1d1d1;
+    border-color: #b1b1b1;
 }

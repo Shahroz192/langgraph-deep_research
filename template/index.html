@@ -14,7 +14,7 @@
 
 <body>
     <div class="main-container">
-        <div class="content-wrapper">
+        <main class="content-wrapper">
             <div id="welcome-message">
                 <h1 class="main-title">Deep Research Agent</h1>
                 <p class="subtitle">Your AI-powered research assistant</p>
@@ -35,6 +35,13 @@
                 </button>
             </div>
 
+            <!-- Prompt Pills -->
+            <div class="prompt-pills">
+                <button class="prompt-pill" data-prompt="Latest advancements in AI">Latest AI Advancements</button>
+                <button class="prompt-pill" data-prompt="Climate change solutions">Climate Solutions</button>
+                <button class="prompt-pill" data-prompt="Future of renewable energy">Renewable Energy Future</button>
+            </div>
+
             <div id="log-wrapper" class="log-wrapper" style="display: none;">
                 <div id="latest-log" class="latest-log"></div>
                 <button id="toggle-logs-btn" class="toggle-logs-btn" aria-label="Toggle Logs">
@@ -45,7 +52,7 @@
                 </button>
                 <div id="log-history" class="log-history" style="display: none;"></div>
             </div>
-        </div>
+        </main>
 
         <!-- Hidden elements needed for JS functionality -->
         <div id="chat-container" style="display: none;">
