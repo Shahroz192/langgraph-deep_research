@@ -31,7 +31,7 @@ def test_route_after_analysis_max_iterations():
     # Test with iteration count at exactly the maximum
     state = {
         "findings": ["test finding"],
-        "iteration_count": 3,  # This is our MAX_ITERATIONS
+            "iteration_count": 5,  # This is our MAX_ITERATIONS
         "topic": "test topic",
     }
 

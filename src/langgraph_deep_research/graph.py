@@ -15,27 +15,11 @@ from .tools import (
 )
 from .agents.coordinator import AgentCoordinator
 from .llm_config import llm
-import structlog
+from .logger_config import configure_logging
 
-# Configure structured logging
-logging.basicConfig(level=logging.INFO)
+# Configure logging
+configure_logging()
 logger = logging.getLogger(__name__)
-structlog.configure(
-    processors=[
-        structlog.stdlib.filter_by_level,
-        structlog.stdlib.add_logger_name,
-        structlog.stdlib.add_log_level,
-        structlog.stdlib.PositionalArgumentsFormatter(),
-        structlog.processors.TimeStamper(fmt="iso"),
-        structlog.processors.StackInfoRenderer(),
-        structlog.processors.format_exc_info,
-        structlog.processors.JSONRenderer(),
-    ],
-    context_class=dict,
-    logger_factory=structlog.stdlib.LoggerFactory(),
-    wrapper_class=structlog.stdlib.BoundLogger,
-    cache_logger_on_first_use=True,
-)
 
 load_dotenv()
 
@@ -472,7 +456,9 @@ def route_after_analysis(
     findings = state.get("findings", [])
     iteration_count = state.get("iteration_count", 0) + 1
 
-    if iteration_count > MAX_ITERATIONS:
+    iteration_count = state.get("iteration_count", 0)
+
+    if iteration_count >= MAX_ITERATIONS:
         logger.warning(
             f"Maximum iterations ({MAX_ITERATIONS}) reached. Terminating loop."
         )

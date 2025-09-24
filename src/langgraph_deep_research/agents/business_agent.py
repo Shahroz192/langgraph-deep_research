@@ -3,7 +3,7 @@
 import logging
 from typing import List
 from langchain_core.messages import HumanMessage
-from langgraph_deep_research.llm_config import llm
+from ..llm_config import llm
 
 logger = logging.getLogger(__name__)
 

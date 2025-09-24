@@ -10,27 +10,12 @@ from ddgs import DDGS
 from langchain_core.tools import tool
 from sentence_transformers import SentenceTransformer
 from sklearn.metrics.pairwise import cosine_similarity
-import structlog
 from enum import Enum
+from .logger_config import configure_logging
 
+# Configure logging
+configure_logging()
 logger = logging.getLogger(__name__)
-logger.addHandler(logging.NullHandler())
-structlog.configure(
-    processors=[
-        structlog.stdlib.filter_by_level,
-        structlog.stdlib.add_logger_name,
-        structlog.stdlib.add_log_level,
-        structlog.stdlib.PositionalArgumentsFormatter(),
-        structlog.processors.TimeStamper(fmt="iso"),
-        structlog.processors.StackInfoRenderer(),
-        structlog.processors.format_exc_info,
-        structlog.processors.JSONRenderer(),
-    ],
-    context_class=dict,
-    logger_factory=structlog.stdlib.LoggerFactory(),
-    wrapper_class=structlog.stdlib.BoundLogger,
-    cache_logger_on_first_use=True,
-)
 
 
 class CircuitState(Enum):
@@ -184,13 +169,8 @@ def search(query: str):
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
             else:
-                # Return a fallback result with the error information
-                return [
-                    {
-                        "url": "",
-                        "content": f"Search failed after {MAX_RETRIES} attempts: {str(e)}",
-                    }
-                ]
+                # After all retries, return an empty list to ensure consistent output type
+                return []
 
 
 def search_parallel(queries: list[str]):
@@ -354,12 +334,8 @@ def scrape(url: str):
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
             else:
-                # Return a minimal result with error information
-                return {
-                    "content": f"Scraping failed after {MAX_RETRIES} attempts: {str(e)}",
-                    "title": "",
-                    "publication_date": None,
-                }
+                # After all retries, return None to ensure consistent output type
+                return None
         except Exception as e:
             logger.error(
                 f"Unexpected error scraping {url} (attempt {attempt + 1}): {e}"
@@ -367,12 +343,8 @@ def scrape(url: str):
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
             else:
-                # Return a minimal result with error information
-                return {
-                    "content": f"Scraping failed after {MAX_RETRIES} attempts: {str(e)}",
-                    "title": "",
-                    "publication_date": None,
-                }
+                # After all retries, return None to ensure consistent output type
+                return None
 
 
 def scrape_parallel(urls: list[str]):
@@ -542,7 +514,8 @@ def filter_and_score_content(
             continue
 
         # Calculate relevance score using semantic similarity
-        relevance_score = calculate_relevance_score(content, topic)
+        content_text = content.get("content", "") if isinstance(content, dict) else content
+        relevance_score = calculate_relevance_score(content_text, topic)
 
         # Assess source credibility
         credibility_score = assess_source_credibility(url)

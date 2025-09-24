@@ -19,18 +19,6 @@ from langgraph_deep_research.graph import create_agent
 
 logger = logging.getLogger(__name__)
 
-# --- Queue for logging ---
-log_queue = Queue()
-
-
-class QueueHandler(logging.Handler):
-    def emit(self, record):
-        log_queue.put(self.format(record))
-
-
-# Add the handler to the root logger
-root_logger = logging.getLogger()
-root_logger.addHandler(QueueHandler())
 
 
 app = FastAPI(
@@ -173,23 +161,25 @@ async def research(request: ResearchRequest):
             finally:
                 # --- Signal the end of the stream ---
                 log_queue.put_nowait(None)
-                # --- Remove the handler ---
-                root_logger.removeHandler(handler)
 
         # --- Run the research in a background thread ---
         threading.Thread(target=run_research).start()
 
         # --- Stream the logs ---
-        while True:
-            log_message = await log_queue.get()
-            if log_message is None:
-                break
-            if "event:" in log_message:
-                yield log_message
-            else:
-                log_data = {"log": log_message}
-                yield f"event: log\ndata: {json.dumps(log_data)}\n\n"
-            await asyncio.sleep(0.1)
+        try:
+            while True:
+                log_message = await log_queue.get()
+                if log_message is None:
+                    break
+                if "event:" in log_message:
+                    yield log_message
+                else:
+                    log_data = {"log": log_message}
+                    yield f"event: log\ndata: {json.dumps(log_data)}\n\n"
+                await asyncio.sleep(0.1)
+        finally:
+            # --- Remove the handler when the stream is closed ---
+            root_logger.removeHandler(handler)
 
     return StreamingResponse(research_stream(), media_type="text/event-stream")
 
