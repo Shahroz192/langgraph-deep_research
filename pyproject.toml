@@ -27,7 +27,7 @@ dependencies = [
 
 [project.scripts]
 deep-research = "langgraph_deep_research.main:main"
-deep-research-server = "langgraph_deep_research.server:main"
+deep-research-server = "langgraph_deep_research.api:main"
 
 
 [build-system]

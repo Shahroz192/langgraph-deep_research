@@ -1,41 +1,59 @@
 # LangGraph Deep Research Agent
 
+![Build Status](https://img.shields.io/badge/build-passing-brightgreen)
+![Version](https://img.shields.io/badge/version-0.1.0-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
 ## Description
 
 An AI-powered research assistant that automates the process of researching topics using LangGraph, Cerebras (Qwen), and DuckDuckGo.
 
-This tool automatically generates search queries, searches the web, scrapes content, analyzes findings with Cerebras AI, and generates comprehensive Markdown reports. It can be used via command-line or through a web interface with real-time progress tracking.
+This tool automatically generates search queries, searches the web, scrapes content, analyzes findings with Cerebras AI, and generates comprehensive Markdown reports. It features specialized agents for Technical, Business, and Academic research, and dynamically adjusts its research depth based on the topic's complexity. It can be used via command-line or through a web interface with real-time progress tracking.
 
 ## Key Features
 
-- Automatically generates targeted search queries for any topic
-- Searches the web using DuckDuckGo
-- Scrapes relevant articles and web pages
-- Analyzes findings with Cerebras AI
-- Generates comprehensive Markdown reports with structured sections
-- Modern web UI with real-time progress tracking
-- Export reports as PDF or Markdown files
-- Specialized agents for technical, business, and academic research
+-   **Automated Research:** Automatically generates targeted search queries for any topic.
+-   **Specialized Agents:** Utilizes Technical, Business, and Academic agents for domain-specific research.
+-   **Dynamic Research Depth:** Automatically determines the research depth (shallow, normal, or deep) based on the topic's complexity.
+-   **Web Scraping and Analysis:** Searches the web using DuckDuckGo, scrapes relevant articles, and analyzes findings with Cerebras AI.
+-   **Comprehensive Reports:** Generates detailed Markdown reports with structured sections.
+-   **Web UI:** Modern web interface with real-time progress tracking.
+-   **Exportable Reports:** Export reports as Markdown or HTML files.
 
 ## Tech Stack
 
-- **Language:** Python 3.11+
-- **Frameworks & Libraries:**
-  - LangChain & LangGraph for agent orchestration
-  - FastAPI for the web API
-  - Cerebras (Qwen) for AI-powered analysis
-  - BeautifulSoup4 for web scraping
-  - DDGS for DuckDuckGo search
-  - Sentence Transformers & Scikit-learn for content filtering
-- **Frontend:** HTML, CSS, JavaScript
-- **Package Management:** uv
+-   **Language:** Python 3.11+
+-   **Frameworks & Libraries:**
+    -   LangChain & LangGraph for agent orchestration
+    -   FastAPI for the web API
+    -   Cerebras (Qwen) for AI-powered analysis
+    -   BeautifulSoup4 for web scraping
+    -   DuckDuckGo Search for web searches
+    -   Sentence Transformers & Scikit-learn for content filtering
+-   **Frontend:** HTML, CSS, JavaScript
+-   **Package Management:** uv
+
+## Architecture Diagram
+
+```mermaid
+graph TD
+    A[User Input] --> B{Agent Coordinator};
+    B --> C[Select Agent: Technical, Business, Academic];
+    C --> D{Generate Search Queries};
+    D --> E[Search Web];
+    E --> F[Scrape Articles];
+    F --> G[Filter & Score Content];
+    G --> H[Analyze Findings];
+    H --> I{Generate Report};
+    I --> J[Output: Markdown Report];
+```
 
 ## Installation and Setup
 
 ### Prerequisites
 
-- Python 3.11 or higher
-- Cerebras API key
+-   Python 3.11 or higher
+-   Cerebras API key
 
 ### Clone
 

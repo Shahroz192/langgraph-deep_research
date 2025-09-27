@@ -25,13 +25,6 @@ def main():
     parser = argparse.ArgumentParser(description="Deep Research Agent")
     parser.add_argument("topic", type=str, help="The topic to research")
     parser.add_argument(
-        "--depth",
-        type=str,
-        choices=["quick", "normal", "comprehensive"],
-        default="normal",
-        help="Research depth (default: normal)",
-    )
-    parser.add_argument(
         "--parallelism",
         type=int,
         default=5,
@@ -45,10 +38,12 @@ def main():
     )
     args = parser.parse_args()
     logger.info(f"Research topic: {args.topic}")
-    logger.info(f"Research depth: {args.depth}")
     logger.info(f"Parallelism: {args.parallelism}")
     logger.info(f"Minimum relevance score: {args.min_score}")
-    set_research_options(args.depth, args.parallelism, args.min_score)
+    
+    # Use default depth since it will be determined by the LLM based on the topic
+    set_research_options("normal", args.parallelism, args.min_score)
+    
     agent = create_agent()
     initial_state = {
         "topic": args.topic,

@@ -317,9 +317,13 @@ async def export_research(research_id: str, format: str = "markdown"):
         )
 
 
-if __name__ == "__main__":
+def main():
     import uvicorn
 
     uvicorn.run(
         "langgraph_deep_research.api:app", host="0.0.0.0", port=8000, reload=True
     )
+
+
+if __name__ == "__main__":
+    main()

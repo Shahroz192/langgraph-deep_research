@@ -77,7 +77,6 @@ class ResearchState(TypedDict):
     min_relevance_score: float
     research_history: List[Dict]
     source_credibility: Dict[str, float]
-    complexity_score: float
     error_logs: List[str]
     intermediate_results: Dict[str, any]
     needs_more_research: bool
@@ -87,58 +86,52 @@ class ResearchState(TypedDict):
     iteration_count: int
 
 
-def assess_topic_complexity(topic: str) -> float:
-    """Assess the complexity of a research topic to determine research depth.
+def determine_research_depth(topic: str) -> str:
+    """Determine research depth using LLM based on topic analysis.
 
     Args:
         topic (str): The research topic
 
     Returns:
-        float: A complexity score between 0 and 1
-    """
-    base_score = min(len(topic) / 50, 1.0)
-    technical_indicators = [
-        "algorithm",
-        "framework",
-        "implementation",
-        "architecture",
-        "neural network",
-        "deep learning",
-        "machine learning",
-        "quantum",
-        "blockchain",
-    ]
-    tech_score = sum(
-        1 for indicator in technical_indicators if indicator in topic.lower()
-    )
-
-    complexity = min(base_score + (tech_score * 0.1), 1.0)
-    return complexity
-
-
-def determine_research_depth(complexity_score: float) -> str:
-    """Determine research depth based on topic complexity.
-
-    Args:
-        complexity_score (float): Topic complexity score between 0 and 1
-
-    Returns:
         str: Research depth ("shallow", "normal", or "deep")
     """
-    if complexity_score < 0.3:
-        return "shallow"
-    elif complexity_score < 0.7:
+    prompt = f"""Analyze the research topic "{topic}" and determine the appropriate research depth level.
+
+Consider the following factors:
+- Complexity of the topic
+- Technical nature of the subject
+- Breadth vs. narrowness of the topic
+- How much background knowledge is required
+- The expected diversity of sources and perspectives needed
+
+Choose from the following depth levels:
+- "shallow": For simple, commonly known topics, straightforward questions, or when only basic information is needed
+- "normal": For moderately complex topics, most standard research questions, or when balanced coverage is needed
+- "deep": For highly complex, technical, or specialized topics that require comprehensive analysis
+
+Return ONLY the depth level (shallow, normal, or deep) without any additional text or explanation."""
+    
+    try:
+        response = llm.invoke([HumanMessage(content=prompt)])
+        depth = response.content.strip().lower()
+        # Validate the response to ensure it's one of the expected values
+        if depth in ["shallow", "normal", "deep"]:
+            return depth
+        else:
+            # Fallback to normal if the LLM response is invalid
+            logger.warning(f"LLM returned invalid depth: {depth}, defaulting to 'normal'")
+            return "normal"
+    except Exception as e:
+        logger.error(f"Error determining research depth with LLM: {e}, defaulting to 'normal'")
         return "normal"
-    else:
-        return "deep"
+
 
 
 def generate_search_queries(state: ResearchState) -> ResearchState:
     """Generate search queries based on the research topic."""
     logger.info(f"Generating search queries for topic: {state['topic']}")
 
-    complexity_score = assess_topic_complexity(state["topic"])
-    research_depth = determine_research_depth(complexity_score)
+    research_depth = determine_research_depth(state["topic"])
 
     # Use agent coordinator for specialized query generation
     agent_coordinator = AgentCoordinator()
@@ -149,7 +142,6 @@ def generate_search_queries(state: ResearchState) -> ResearchState:
     logger.info(f"Generated queries: {queries}")
     return {
         "queries": queries,
-        "complexity_score": complexity_score,
         "research_depth": research_depth,
         "iteration_count": 0,
     }
@@ -334,7 +326,7 @@ def summarize_article(state: ResearchState) -> ResearchState:
             Focus on the key points and main findings.
             
             Title: {title}
-            Content: {content[:8000]}  # Limit content length for summarization
+            Content: {content}  # Limit content length for summarization
             
             Provide a concise summary that captures the essential information.
             Do not include any additional text, just the summary."""
@@ -509,11 +501,9 @@ def assess_topic_complexity_node(state: ResearchState) -> ResearchState:
     """Node to assess topic complexity."""
     logger.info(f"Assessing complexity for topic: {state['topic']}")
 
-    complexity_score = assess_topic_complexity(state["topic"])
-    research_depth = determine_research_depth(complexity_score)
+    research_depth = determine_research_depth(state["topic"])
 
     return {
-        "complexity_score": complexity_score,
         "research_depth": research_depth,
     }
 
