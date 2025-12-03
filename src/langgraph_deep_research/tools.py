@@ -15,6 +15,8 @@ from sentence_transformers import SentenceTransformer
 from sklearn.metrics.pairwise import cosine_similarity
 import structlog
 from enum import Enum
+from .config import config
+
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
@@ -101,15 +103,15 @@ class CircuitBreaker:
 search_circuit_breaker = CircuitBreaker(failure_threshold=5, timeout=60)
 scrape_circuit_breaker = CircuitBreaker(failure_threshold=3, timeout=30)
 
-MAX_WORKERS = 5
-SEARCH_TIMEOUT = 10
-SCRAPE_TIMEOUT = 15
-MAX_RETRIES = 3
-BACKOFF_FACTOR = 2
+MAX_WORKERS = config.MAX_WORKERS
+SEARCH_TIMEOUT = config.SEARCH_TIMEOUT
+SCRAPE_TIMEOUT = config.SCRAPE_TIMEOUT
+MAX_RETRIES = config.MAX_RETRIES
+BACKOFF_FACTOR = config.BACKOFF_FACTOR
 
 # Circuit breaker configuration
-FAILURE_THRESHOLD = 5
-TIMEOUT = 60
+FAILURE_THRESHOLD = config.FAILURE_THRESHOLD
+TIMEOUT = config.TIMEOUT
 
 # URL validation constants
 ALLOWED_URL_SCHEMES = ("http", "https")
@@ -184,7 +186,6 @@ def is_safe_url(url: str) -> bool:
         return False
 
 # Initialize sentence transformer model for semantic similarity
-# Using a lightweight model for faster processing
 try:
     semantic_model = SentenceTransformer("all-MiniLM-L6-v2")
     logger.info("Semantic similarity model loaded successfully")
@@ -526,10 +527,7 @@ def calculate_relevance_score(content: str, topic: str) -> float:
 
         # Encode the topic and content
         topic_embedding = semantic_model.encode([topic])
-        content_embedding = semantic_model.encode(
-            [content[:5000]]
-        )  # Limit content length for performance
-
+        content_embedding = semantic_model.encode([content[:5000]])
         # Calculate cosine similarity
         similarity = cosine_similarity(topic_embedding, content_embedding)[0][0]
 
@@ -539,7 +537,6 @@ def calculate_relevance_score(content: str, topic: str) -> float:
         return normalized_score
     except Exception as e:
         logger.error(f"Error calculating semantic similarity: {e}")
-        # Fall back to keyword matching if semantic similarity fails
         return calculate_keyword_relevance_score(content, topic)
 
 
@@ -574,32 +571,16 @@ def assess_source_credibility(url: str) -> float:
     Returns:
         float: A credibility score between 0 and 1
     """
-    # List of known credible domains (this would ideally be expanded)
-    credible_domains = [
-        "edu",
-        "gov",
-        "org",
-        "nature.com",
-        "science.org",
-        "ieee.org",
-        "acm.org",
-        "springer.com",
-        "wiley.com",
-        "elsevier.com",
-    ]
-
-    # List of potentially less credible domains
-    less_credible_domains = ["blogspot.com", "wordpress.com", "medium.com"]
 
     # Check for credible domains
-    for domain in credible_domains:
+    for domain in config.CREDIBLE_DOMAINS:
         if domain in url:
             return 0.9
 
     # Check for less credible domains
-    for domain in less_credible_domains:
+    for domain in config.LESS_CREDIBLE_DOMAINS:
         if domain in url:
-            return 0.4
+            return 0.3
 
     # Default score for unknown domains
     return 0.6

@@ -110,7 +110,7 @@ Choose from the following depth levels:
 - "deep": For highly complex, technical, or specialized topics that require comprehensive analysis
 
 Return ONLY the depth level (shallow, normal, or deep) without any additional text or explanation."""
-    
+
     try:
         response = llm.invoke([HumanMessage(content=prompt)])
         depth = response.content.strip().lower()
@@ -119,12 +119,15 @@ Return ONLY the depth level (shallow, normal, or deep) without any additional te
             return depth
         else:
             # Fallback to normal if the LLM response is invalid
-            logger.warning(f"LLM returned invalid depth: {depth}, defaulting to 'normal'")
+            logger.warning(
+                f"LLM returned invalid depth: {depth}, defaulting to 'normal'"
+            )
             return "normal"
     except Exception as e:
-        logger.error(f"Error determining research depth with LLM: {e}, defaulting to 'normal'")
+        logger.error(
+            f"Error determining research depth with LLM: {e}, defaulting to 'normal'"
+        )
         return "normal"
-
 
 
 def generate_search_queries(state: ResearchState) -> ResearchState:
@@ -602,6 +605,21 @@ def extract_key_insights_node(state: ResearchState) -> ResearchState:
     }
 
 
+def verify_facts_node(state: ResearchState) -> ResearchState:
+    """Node to verify facts in the findings."""
+    logger.info("Verifying facts in findings")
+
+    from .agents.fact_checker import FactChecker
+
+    findings = state.get("findings", [])
+    topic = state["topic"]
+
+    checker = FactChecker()
+    verified_findings = checker.verify_findings(findings, topic)
+
+    return {"findings": [verified_findings]}
+
+
 def create_agent():
     """Create and compile the research agent graph."""
     logger.info("Creating research agent graph")
@@ -622,6 +640,7 @@ def create_agent():
     graph.add_node("assess_topic_complexity", assess_topic_complexity_node)
     graph.add_node("categorize_sources", categorize_sources_node)
     graph.add_node("extract_key_insights", extract_key_insights_node)
+    graph.add_node("verify_facts", verify_facts_node)
 
     # Define the workflow edges
     graph.add_edge(START, "assess_topic_complexity")
@@ -636,9 +655,10 @@ def create_agent():
     graph.add_conditional_edges(
         "analyze_findings",
         route_after_analysis,
-        {"refine_queries": "refine_queries", "generate_report": "generate_report"},
+        {"refine_queries": "refine_queries", "generate_report": "verify_facts"},
     )
     graph.add_edge("refine_queries", "search_information")
+    graph.add_edge("verify_facts", "generate_report")
     graph.add_edge("generate_report", END)
 
     compiled_graph = graph.compile()

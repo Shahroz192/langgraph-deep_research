@@ -1,8 +1,8 @@
 import argparse
 import logging
-import os
 from dotenv import load_dotenv
 from langgraph_deep_research.graph import create_agent, set_research_options
+from langgraph_deep_research.config import config
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -13,8 +13,7 @@ logger = logging.getLogger(__name__)
 def main():
     load_dotenv()
 
-    # Check if CEREBRAS_API_KEY is set
-    if not os.getenv("CEREBRAS_API_KEY"):
+    if not config.CEREBRAS_API_KEY:
         logger.error("CEREBRAS_API_KEY environment variable is not set.")
         logger.info(
             "Please set the CEREBRAS_API_KEY environment variable with your Cerebras API key."
@@ -27,23 +26,21 @@ def main():
     parser.add_argument(
         "--parallelism",
         type=int,
-        default=5,
-        help="Maximum number of parallel requests (default: 5)",
+        default=config.MAX_WORKERS,
+        help=f"Maximum number of parallel requests (default: {config.MAX_WORKERS})",
     )
     parser.add_argument(
         "--min-score",
         type=float,
-        default=0.1,
-        help="Minimum relevance score for articles (default: 0.1)",
+        default=config.MIN_RELEVANCE_SCORE,
+        help=f"Minimum relevance score for articles (default: {config.MIN_RELEVANCE_SCORE})",
     )
     args = parser.parse_args()
     logger.info(f"Research topic: {args.topic}")
     logger.info(f"Parallelism: {args.parallelism}")
     logger.info(f"Minimum relevance score: {args.min_score}")
-    
-    # Use default depth since it will be determined by the LLM based on the topic
     set_research_options("normal", args.parallelism, args.min_score)
-    
+
     agent = create_agent()
     initial_state = {
         "topic": args.topic,
