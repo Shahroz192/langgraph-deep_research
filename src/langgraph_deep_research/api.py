@@ -1,16 +1,19 @@
 import os
+import re
 import logging
 import threading
 from datetime import datetime
 import asyncio
 import json
 from queue import Queue
-from fastapi.responses import StreamingResponse
-from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse, FileResponse, Response
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
 import uuid
 import markdown
 import bleach
@@ -39,9 +42,16 @@ app = FastAPI(
     version="1.0.0",
 )
 
+# Initialize rate limiter
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+# Configure CORS with environment variable support
+allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8000").split(",")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:8000"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type", "Authorization"],
@@ -94,7 +104,7 @@ def clear_history():
 
 
 class ResearchRequest(BaseModel):
-    topic: str = Field(..., description="The research topic to investigate")
+    topic: str = Field(..., min_length=1, max_length=500, description="The research topic to investigate")
 
 
 @app.get("/health")
@@ -103,13 +113,23 @@ async def health_check():
 
 
 @app.post("/research")
-async def research(request: ResearchRequest):
+@limiter.limit("5/minute")
+async def research(request: Request, research_request: ResearchRequest):
     # Check if CEREBRAS_API_KEY is set
-    if not os.getenv("CEREBRAS_API_KEY"):
+    api_key = os.getenv("CEREBRAS_API_KEY")
+    if not api_key:
         logger.error("CEREBRAS_API_KEY environment variable is not set.")
         raise HTTPException(
             status_code=500,
             detail="CEREBRAS_API_KEY environment variable is not set. Please configure your Cerebras API key.",
+        )
+    
+    # Validate API key format
+    if not api_key.startswith("csb_"):
+        logger.error("CEREBRAS_API_KEY has invalid format.")
+        raise HTTPException(
+            status_code=500,
+            detail="Invalid CEREBRAS_API_KEY format.",
         )
 
     research_id = str(uuid.uuid4())
@@ -130,21 +150,24 @@ async def research(request: ResearchRequest):
 
         def run_research():
             try:
-                logger.info(f"Starting research for topic: {request.topic}")
+                logger.info(f"Starting research for topic: {research_request.topic}")
                 agent = create_agent()
 
                 initial_state = {
-                    "topic": request.topic,
+                    "topic": research_request.topic,
                 }
 
+                # Get recursion limit from environment with sensible default
+                recursion_limit = int(os.getenv("MAX_RECURSION_LIMIT", 50))
+                
                 # Run the agent to get the final result
                 final_result = agent.invoke(
-                    initial_state, config={"recursion_limit": 100}
+                    initial_state, config={"recursion_limit": recursion_limit}
                 )
 
                 # Store research in history
                 research_data = {
-                    "topic": request.topic,
+                    "topic": research_request.topic,
                     "report": final_result["report"],
                     "timestamp": datetime.now().isoformat(),
                     "progress_updates": final_result.get("progress_updates", []),
@@ -197,6 +220,10 @@ async def research(request: ResearchRequest):
 @app.get("/research/{research_id}")
 async def get_research(research_id: str):
     """Get a previous research result by ID."""
+    # Validate research_id format to prevent path traversal
+    if not re.match(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', research_id):
+        raise HTTPException(status_code=400, detail="Invalid research ID format")
+    
     research_data = get_history(research_id)
     if research_data is None:
         raise HTTPException(status_code=404, detail="Research not found")
@@ -222,6 +249,10 @@ async def get_research_history():
 @app.get("/export/{research_id}")
 async def export_research(research_id: str, format: str = "markdown"):
     """Export a research report in the specified format."""
+    # Validate research_id format to prevent path traversal
+    if not re.match(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', research_id):
+        raise HTTPException(status_code=400, detail="Invalid research ID format")
+    
     research_data = get_history(research_id)
     if research_data is None:
         raise HTTPException(status_code=404, detail="Research not found")

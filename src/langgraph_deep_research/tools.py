@@ -3,6 +3,9 @@ import requests
 import re
 import threading
 import time
+import socket
+import ipaddress
+from urllib.parse import urlparse
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from bs4 import BeautifulSoup
@@ -108,6 +111,59 @@ BACKOFF_FACTOR = 2
 FAILURE_THRESHOLD = 5
 TIMEOUT = 60
 
+# URL validation constants
+ALLOWED_URL_SCHEMES = ("http://", "https://")
+
+
+def is_safe_url(url: str) -> bool:
+    """
+    Validate URL to prevent SSRF attacks by blocking private/internal IPs.
+    
+    Args:
+        url: The URL to validate
+        
+    Returns:
+        bool: True if URL is safe, False otherwise
+    """
+    try:
+        parsed = urlparse(url)
+        
+        # Check scheme
+        if not parsed.scheme or parsed.scheme not in ALLOWED_URL_SCHEMES:
+            logger.warning(f"URL scheme not allowed: {parsed.scheme}")
+            return False
+        
+        hostname = parsed.hostname
+        if not hostname:
+            logger.warning(f"No hostname found in URL: {url}")
+            return False
+        
+        # Resolve hostname to IP
+        ip = socket.gethostbyname(hostname)
+        
+        # Check if IP is private/internal
+        if ipaddress.ip_address(ip).is_private:
+            logger.warning(f"Private IP address blocked: {ip} for URL: {url}")
+            return False
+        
+        # Check for localhost
+        if ipaddress.ip_address(ip).is_loopback:
+            logger.warning(f"Loopback address blocked: {ip} for URL: {url}")
+            return False
+        
+        # Check for link-local addresses
+        if ipaddress.ip_address(ip).is_link_local:
+            logger.warning(f"Link-local address blocked: {ip} for URL: {url}")
+            return False
+        
+        return True
+    except socket.gaierror as e:
+        logger.error(f"DNS resolution failed for URL {url}: {e}")
+        return False
+    except Exception as e:
+        logger.error(f"URL validation error for {url}: {e}")
+        return False
+
 # Initialize sentence transformer model for semantic similarity
 # Using a lightweight model for faster processing
 try:
@@ -180,15 +236,16 @@ def search(query: str):
             )
             return []
         except Exception as e:
-            logger.error(f"Error during search (attempt {attempt + 1}): {e}")
+            logger.error(f"Error during search (attempt {attempt + 1})")
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
             else:
-                # Return a fallback result with the error information
+                # Return a fallback result with generic error message (no internal details)
+                logger.exception("Search failed after all retries")
                 return [
                     {
                         "url": "",
-                        "content": f"Search failed after {MAX_RETRIES} attempts: {str(e)}",
+                        "content": "Search failed after multiple attempts. Please try again later.",
                     }
                 ]
 
@@ -272,6 +329,11 @@ def scrape(url: str):
         logger.error(f"Invalid URL scheme: {url}")
         return None
 
+    # SSRF Prevention: Validate URL safety
+    if not is_safe_url(url):
+        logger.error(f"Unsafe URL blocked (SSRF prevention): {url}")
+        return None
+
     for attempt in range(MAX_RETRIES):
         try:
             logger.info(f"Scraping URL: {url} (attempt {attempt + 1})")
@@ -350,26 +412,28 @@ def scrape(url: str):
             )
             return None
         except requests.RequestException as e:
-            logger.error(f"Error scraping {url} (attempt {attempt + 1}): {e}")
+            logger.error(f"Error scraping {url} (attempt {attempt + 1})")
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
             else:
-                # Return a minimal result with error information
+                # Return a minimal result with generic error message (no internal details)
+                logger.exception("Scraping failed after all retries")
                 return {
-                    "content": f"Scraping failed after {MAX_RETRIES} attempts: {str(e)}",
+                    "content": "Scraping failed after multiple attempts. Please try again later.",
                     "title": "",
                     "publication_date": None,
                 }
         except Exception as e:
             logger.error(
-                f"Unexpected error scraping {url} (attempt {attempt + 1}): {e}"
+                f"Unexpected error scraping {url} (attempt {attempt + 1})"
             )
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
             else:
-                # Return a minimal result with error information
+                # Return a minimal result with generic error message (no internal details)
+                logger.exception("Scraping failed after all retries")
                 return {
-                    "content": f"Scraping failed after {MAX_RETRIES} attempts: {str(e)}",
+                    "content": "Scraping failed after multiple attempts. Please try again later.",
                     "title": "",
                     "publication_date": None,
                 }
