@@ -22,6 +22,32 @@ from langgraph_deep_research.graph import create_agent
 
 logger = logging.getLogger(__name__)
 
+# --- Recursion limit configuration ---
+DEFAULT_RECURSION_LIMIT = 50
+MIN_RECURSION_LIMIT = 1
+MAX_RECURSION_LIMIT = 100
+
+
+def get_recursion_limit() -> int:
+    """
+    Get the recursion limit from environment with validation and safe defaults.
+
+    Falls back to DEFAULT_RECURSION_LIMIT if the env var is missing or invalid,
+    and enforces MIN/MAX bounds to prevent unbounded recursion.
+    """
+    raw_value = os.getenv("MAX_RECURSION_LIMIT")
+    if raw_value is None:
+        return DEFAULT_RECURSION_LIMIT
+    try:
+        value = int(raw_value)
+    except ValueError:
+        logger.warning(
+            f"Invalid MAX_RECURSION_LIMIT value: {raw_value!r}, using default {DEFAULT_RECURSION_LIMIT}"
+        )
+        return DEFAULT_RECURSION_LIMIT
+    return max(MIN_RECURSION_LIMIT, min(value, MAX_RECURSION_LIMIT))
+
+
 # --- Queue for logging ---
 log_queue = Queue()
 
@@ -48,7 +74,11 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # Configure CORS with environment variable support
-allowed_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8000").split(",")
+_raw_origins = os.getenv(
+    "ALLOWED_ORIGINS",
+    "http://localhost:3000,http://localhost:8000",
+)
+allowed_origins = [o.strip() for o in _raw_origins.split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -157,9 +187,9 @@ async def research(request: Request, research_request: ResearchRequest):
                     "topic": research_request.topic,
                 }
 
-                # Get recursion limit from environment with sensible default
-                recursion_limit = int(os.getenv("MAX_RECURSION_LIMIT", 50))
-                
+                # Get validated recursion limit from environment
+                recursion_limit = get_recursion_limit()
+
                 # Run the agent to get the final result
                 final_result = agent.invoke(
                     initial_state, config={"recursion_limit": recursion_limit}

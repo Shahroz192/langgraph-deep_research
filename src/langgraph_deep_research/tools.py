@@ -112,54 +112,73 @@ FAILURE_THRESHOLD = 5
 TIMEOUT = 60
 
 # URL validation constants
-ALLOWED_URL_SCHEMES = ("http://", "https://")
+ALLOWED_URL_SCHEMES = ("http", "https")
 
 
 def is_safe_url(url: str) -> bool:
     """
     Validate URL to prevent SSRF attacks by blocking private/internal IPs.
-    
+
     Args:
         url: The URL to validate
-        
+
     Returns:
         bool: True if URL is safe, False otherwise
     """
     try:
         parsed = urlparse(url)
-        
+
         # Check scheme
         if not parsed.scheme or parsed.scheme not in ALLOWED_URL_SCHEMES:
             logger.warning(f"URL scheme not allowed: {parsed.scheme}")
             return False
-        
+
         hostname = parsed.hostname
         if not hostname:
             logger.warning(f"No hostname found in URL: {url}")
             return False
-        
-        # Resolve hostname to IP
-        ip = socket.gethostbyname(hostname)
-        
-        # Check if IP is private/internal
-        if ipaddress.ip_address(ip).is_private:
-            logger.warning(f"Private IP address blocked: {ip} for URL: {url}")
+
+        # Resolve hostname to all IP addresses (IPv4/IPv6)
+        try:
+            addrinfo_list = socket.getaddrinfo(hostname, None, proto=socket.IPPROTO_TCP)
+        except socket.gaierror as e:
+            logger.warning(f"Failed to resolve hostname {hostname} for URL {url}: {e}")
             return False
-        
-        # Check for localhost
-        if ipaddress.ip_address(ip).is_loopback:
-            logger.warning(f"Loopback address blocked: {ip} for URL: {url}")
+
+        resolved_ips = set()
+        for family, _, _, _, sockaddr in addrinfo_list:
+            if family == socket.AF_INET:
+                ip_str = sockaddr[0]
+            elif family == socket.AF_INET6:
+                ip_str = sockaddr[0]
+            else:
+                continue
+            resolved_ips.add(ip_str)
+
+        if not resolved_ips:
+            logger.warning(f"No IP addresses resolved for hostname {hostname} and URL: {url}")
             return False
-        
-        # Check for link-local addresses
-        if ipaddress.ip_address(ip).is_link_local:
-            logger.warning(f"Link-local address blocked: {ip} for URL: {url}")
-            return False
-        
+
+        # Check all resolved IPs for private/internal, loopback, or link-local ranges
+        for ip in resolved_ips:
+            ip_obj = ipaddress.ip_address(ip)
+
+            # Check if IP is private/internal
+            if ip_obj.is_private:
+                logger.warning(f"Private IP address blocked: {ip} for URL: {url}")
+                return False
+
+            # Check for localhost
+            if ip_obj.is_loopback:
+                logger.warning(f"Loopback address blocked: {ip} for URL: {url}")
+                return False
+
+            # Check for link-local addresses
+            if ip_obj.is_link_local:
+                logger.warning(f"Link-local address blocked: {ip} for URL: {url}")
+                return False
+
         return True
-    except socket.gaierror as e:
-        logger.error(f"DNS resolution failed for URL {url}: {e}")
-        return False
     except Exception as e:
         logger.error(f"URL validation error for {url}: {e}")
         return False
