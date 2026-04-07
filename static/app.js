@@ -39,8 +39,12 @@ document.addEventListener("DOMContentLoaded", () => {
      */
     const displayReport = (report) => {
         const reportContainer = createReportContainer();
-        reportContainer.innerHTML = marked.parse(report);
-        
+        // Sanitize HTML to prevent XSS attacks using DOM-based parsing
+        const html = DOMPurify.sanitize(marked.parse(report), { RETURN_DOM: true });
+        while (html.firstChild) {
+            reportContainer.appendChild(html.firstChild);
+        }
+
         // Hide welcome message when report is displayed
         const welcomeMessage = document.getElementById("welcome-message");
         if (welcomeMessage) {
