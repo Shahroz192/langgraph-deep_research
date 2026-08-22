@@ -11,10 +11,8 @@ def configure_logging(level: int = logging.INFO):
     """
     logging.basicConfig(level=level)
 
-    # Silence noisy third-party loggers
     for lib in ("httpx", "primp", "urllib3", "requests"):
         logging.getLogger(lib).setLevel(logging.WARNING)
 
 
-# Configure logging on module import
 configure_logging()

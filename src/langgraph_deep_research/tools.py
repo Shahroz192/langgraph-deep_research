@@ -76,7 +76,6 @@ class CircuitBreaker:
                 self.state = CircuitState.OPEN
 
 
-# Initialize circuit breakers for external services
 search_circuit_breaker = CircuitBreaker(failure_threshold=5, timeout=60)
 scrape_circuit_breaker = CircuitBreaker(failure_threshold=3, timeout=30)
 
@@ -86,11 +85,9 @@ SCRAPE_TIMEOUT = config.SCRAPE_TIMEOUT
 MAX_RETRIES = config.MAX_RETRIES
 BACKOFF_FACTOR = config.BACKOFF_FACTOR
 
-# Circuit breaker configuration
 FAILURE_THRESHOLD = config.FAILURE_THRESHOLD
 TIMEOUT = config.TIMEOUT
 
-# URL validation constants
 ALLOWED_URL_SCHEMES = ("http", "https")
 SOURCE_STOPWORDS = {
     "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
@@ -127,9 +124,8 @@ def is_relevant_search_result(result: dict, topic: str) -> bool:
     result_terms = _source_terms(
         f"{result.get('title', '')} {result.get('content', '')}"
     )
-    # Search engines occasionally return a valid URL whose title is unrelated
-    # to the query.  Relevance is determined from the returned evidence, not
-    # from a hand-maintained list of domains.
+    # Search engines return titles unrelated to the query; score the
+    # evidence itself, not a hand-maintained domain list.
     return len(topic_terms & result_terms) >= min(2, len(topic_terms))
 
 
@@ -146,7 +142,6 @@ def is_safe_url(url: str) -> bool:
     try:
         parsed = urlparse(url)
 
-        # Check scheme
         if not parsed.scheme or parsed.scheme not in ALLOWED_URL_SCHEMES:
             logger.warning(f"URL scheme not allowed: {parsed.scheme}")
             return False
@@ -156,7 +151,7 @@ def is_safe_url(url: str) -> bool:
             logger.warning(f"No hostname found in URL: {url}")
             return False
 
-        # Resolve hostname to all IP addresses (IPv4/IPv6)
+        # Resolve all IPs (IPv4/IPv6): every resolved address must be public
         try:
             addrinfo_list = socket.getaddrinfo(hostname, None, proto=socket.IPPROTO_TCP)
         except socket.gaierror as e:
@@ -177,21 +172,17 @@ def is_safe_url(url: str) -> bool:
             logger.warning(f"No IP addresses resolved for hostname {hostname} and URL: {url}")
             return False
 
-        # Check all resolved IPs for private/internal, loopback, or link-local ranges
         for ip in resolved_ips:
             ip_obj = ipaddress.ip_address(ip)
 
-            # Check if IP is private/internal
             if ip_obj.is_private:
                 logger.warning(f"Private IP address blocked: {ip} for URL: {url}")
                 return False
 
-            # Check for localhost
             if ip_obj.is_loopback:
                 logger.warning(f"Loopback address blocked: {ip} for URL: {url}")
                 return False
 
-            # Check for link-local addresses
             if ip_obj.is_link_local:
                 logger.warning(f"Link-local address blocked: {ip} for URL: {url}")
                 return False
@@ -219,7 +210,6 @@ def search(query: str):
     Returns:
         list: A list of dictionaries containing URLs and content snippets
     """
-    # Input validation
     if not query or not isinstance(query, str):
         logger.error(f"Invalid search query: {query}")
         return []
@@ -236,7 +226,6 @@ def search(query: str):
 
             results = search_circuit_breaker.call(ddgs_search)
 
-            # Validate results
             if not results:
                 logger.warning(f"No results found for query: {query}")
                 if attempt < MAX_RETRIES - 1:
@@ -265,7 +254,6 @@ def search(query: str):
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
             else:
-                # Return a fallback result with generic error message (no internal details)
                 logger.exception("Search failed after all retries")
                 return [
                     {
@@ -296,7 +284,6 @@ def search_parallel(queries: list[str]):
             query = future_to_query[future]
             try:
                 results = future.result(timeout=SEARCH_TIMEOUT)
-                # Filter out None results that might come from circuit breaker failures
                 if results is not None:
                     all_results.extend(results)
                     successful_queries += 1
@@ -306,7 +293,7 @@ def search_parallel(queries: list[str]):
                 logger.error(f"Error during parallel search for query '{query}': {e}")
                 failed_queries += 1
 
-    # More efficient deduplication using dict to preserve order
+    # Dict preserves first-seen order while deduplicating
     seen_urls = {}
     unique_results = []
     duplicate_count = 0
@@ -334,7 +321,6 @@ def scrape(url: str):
     Returns:
         dict: A dictionary containing the extracted text content, title, and publication date
     """
-    # Input validation
     if not url or not isinstance(url, str):
         logger.error(f"Invalid URL provided: {url}")
         return None
@@ -343,12 +329,11 @@ def scrape(url: str):
         logger.error("Empty URL provided")
         return None
 
-    # Check if URL is valid
     if not url.startswith(("http://", "https://")):
         logger.error(f"Invalid URL scheme: {url}")
         return None
 
-    # SSRF Prevention: Validate URL safety
+    # SSRF prevention
     if not is_safe_url(url):
         logger.error(f"Unsafe URL blocked (SSRF prevention): {url}")
         return None
@@ -381,7 +366,6 @@ def scrape(url: str):
             response = scrape_circuit_breaker.call(get_url)
             soup = BeautifulSoup(response.content, "html.parser")
 
-            # Check if the page has content
             if not soup.body:
                 logger.warning(f"No body content found in {url}")
                 return {
@@ -546,17 +530,15 @@ def assess_source_credibility(url: str) -> float:
 
     hostname = (urlparse(url).hostname or "").lower().removeprefix("www.")
 
-    # Check for credible domains using the hostname, not a substring in the URL.
+    # Match the hostname, not a substring in the URL
     for domain in config.CREDIBLE_DOMAINS:
         if hostname == domain or hostname.endswith(f".{domain}"):
             return 0.9
 
-    # Check for less credible domains
     for domain in config.LESS_CREDIBLE_DOMAINS:
         if hostname == domain or hostname.endswith(f".{domain}"):
             return 0.3
 
-    # Default score for unknown domains
     return 0.6
 
 
@@ -599,7 +581,6 @@ def academic_relevance_score(paper: dict, topic: str) -> float:
     return min(1.0, (title_score * 0.75) + (summary_score * 0.25))
 
 
-# Academic search circuit breakers
 arxiv_circuit_breaker = CircuitBreaker(failure_threshold=3, timeout=30)
 semantic_scholar_circuit_breaker = CircuitBreaker(failure_threshold=3, timeout=30)
 pdf_circuit_breaker = CircuitBreaker(failure_threshold=3, timeout=60)
@@ -1036,16 +1017,13 @@ def filter_and_score_content(
 
         relevance_score = calculate_relevance_score(searchable_text, topic)
 
-        # Assess source credibility
         credibility_score = assess_source_credibility(url)
 
-        # Multiplicative gate: a low-credibility domain must clear the relevance
-        # bar on its own merits and cannot win on keyword stuffing alone, the way
-        # it can under a weighted average.
+        # Multiplicative gate: a low-credibility domain can't win on
+        # keyword stuffing the way it could under a weighted average.
         combined_score = relevance_score * (0.5 + credibility_score)
 
         if combined_score >= min_score:
-            # Preserve all original fields and add score fields
             scored_article = (
                 content.copy() if isinstance(content, dict) else {"content": content}
             )
@@ -1058,7 +1036,6 @@ def filter_and_score_content(
             )
             scored_articles[url] = scored_article
 
-    # Sort by combined score (descending)
     sorted_articles = dict(
         sorted(
             scored_articles.items(), key=lambda x: x[1]["combined_score"], reverse=True

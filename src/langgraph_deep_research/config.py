@@ -22,9 +22,7 @@ class Config:
     FAILURE_THRESHOLD = 5
     TIMEOUT = 60
 
-    # Credibility Settings
-    # No bare open TLDs ("org", "com", "net") here: endswith matching would grant
-    # 0.9 to every site on them. Restricted registries (.edu, .gov, .mil) are fine.
+    # No bare open TLDs: endswith matching would grant 0.9 to every site on them.
     CREDIBLE_DOMAINS: List[str] = [
         "edu",
         "gov",

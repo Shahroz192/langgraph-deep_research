@@ -202,8 +202,7 @@ def search_information(state: ResearchState) -> ResearchState:
     new_articles = {}
     round_no = state.get("iteration_count", 1)
     for result in accepted_results:
-        # Tagging the round lets analysis reserve slots for freshly fetched
-        # sources instead of letting earlier rounds crowd them out.
+        # Round tags let analysis reserve slots for fresh sources.
         new_articles[result["url"]] = {**result, "round": round_no}
     articles = {**state.get("articles", {}), **new_articles}
 
@@ -537,8 +536,8 @@ Return ONLY a JSON object:
         claims = []
 
     if not claims:
-        # Deterministic fallback: crude per-source claims keep the report
-        # renderable even when both analysis models fail.
+        # Crude per-source claims keep the report renderable when
+        # both analysis models fail.
         logger.warning("Claim extraction failed; using deterministic per-source claims")
         claims = [
             {
@@ -1011,8 +1010,7 @@ Return the FULL revised report in Markdown. If the draft has none of these defec
     try:
         response = llm.invoke([HumanMessage(content=prompt)])
         revised = response.content.strip()
-        # A degenerate revision (too short, refusal boilerplate) must not
-        # destroy a good draft.
+        # A degenerate revision must not destroy a good draft.
         if len(revised) >= len(draft) * 0.5:
             logger.info("Report critique applied revisions")
             return {

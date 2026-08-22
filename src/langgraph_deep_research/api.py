@@ -21,7 +21,7 @@ from collections import OrderedDict
 
 from langgraph_deep_research.graph import create_agent, get_research_config
 from langgraph_deep_research.config import config
-from langgraph_deep_research.llm_config import configured_llm_backends
+from langgraph_deep_research.llm_config import configured_llm_backends, GEMINI_MODEL
 
 logger = logging.getLogger(__name__)
 
@@ -40,12 +40,10 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# Initialize rate limiter
 limiter = Limiter(key_func=get_remote_address)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
-# Configure CORS with environment variable support
 _raw_origins = os.getenv(
     "ALLOWED_ORIGINS",
     "http://localhost:3000,http://localhost:8000",
@@ -59,7 +57,6 @@ app.add_middleware(
     allow_headers=["Content-Type", "Authorization"],
 )
 
-# --- Static files ---
 static_dir = os.path.join(os.path.dirname(__file__), "..", "..", "static")
 template_dir = os.path.join(os.path.dirname(__file__), "..", "..", "template")
 
@@ -71,10 +68,10 @@ async def root():
     return FileResponse(os.path.join(template_dir, "index.html"))
 
 
-# In-memory storage for research history (in production, this would be a database)
-MAX_HISTORY_ENTRIES = 100  # Maximum number of research history entries to keep
+# In-memory only; not persisted across restarts.
+MAX_HISTORY_ENTRIES = 100
 research_history_lock = threading.Lock()
-research_history = OrderedDict()  # Using OrderedDict for LRU behavior
+research_history = OrderedDict()
 
 
 def get_history(research_id):
@@ -86,15 +83,11 @@ def get_history(research_id):
 def add_history_entry(research_id, data):
     """Add a research history entry, evicting old entries if necessary."""
     with research_history_lock:
-        # Add the new entry
         research_history[research_id] = data
-
-        # Move to end to mark as most recently used
         research_history.move_to_end(research_id)
 
-        # Evict oldest entries if we exceed the limit
         while len(research_history) > MAX_HISTORY_ENTRIES:
-            research_history.popitem(last=False)  # Remove first (oldest) item
+            research_history.popitem(last=False)
 
 
 def clear_history():
@@ -112,6 +105,20 @@ async def health_check():
     return {"status": "healthy", "timestamp": datetime.now()}
 
 
+_MODEL_IDS = {"kilo": config.KILO_MODEL, "gemini": GEMINI_MODEL}
+
+
+@app.get("/v1/models")
+async def list_models():
+    return {
+        "object": "list",
+        "data": [
+            {"id": _MODEL_IDS[backend], "object": "model", "owned_by": backend}
+            for backend in configured_llm_backends()
+        ],
+    }
+
+
 @app.post("/research")
 @limiter.limit("5/minute")
 async def research(request: Request, research_request: ResearchRequest):
@@ -125,15 +132,12 @@ async def research(request: Request, research_request: ResearchRequest):
     research_id = str(uuid.uuid4())
 
     async def research_stream():
-        # --- Create a queue for this specific request ---
         log_queue = asyncio.Queue()
 
-        # --- Custom handler for this request ---
         class RequestHandler(logging.Handler):
             def emit(self, record):
                 log_queue.put_nowait(self.format(record))
 
-        # --- Add the handler to the root logger ---
         root_logger = logging.getLogger()
         handler = RequestHandler()
         root_logger.addHandler(handler)
@@ -155,10 +159,8 @@ async def research(request: Request, research_request: ResearchRequest):
 
                 recursion_limit = get_recursion_limit()
 
-                # Stream graph execution for real-time events.
-                # "updates" drives the live event feed; "values" snapshots let us
-                # persist the accumulated final state — the last update delta only
-                # contains keys its node returned, not the full state.
+                # "values" snapshots persist the full state; the last "updates"
+                # delta only contains keys its node returned.
                 final_state = None
                 for mode, event in agent.stream(
                     initial_state,
@@ -169,7 +171,6 @@ async def research(request: Request, research_request: ResearchRequest):
                         final_state = event
                         continue
                     for node_name, output in event.items():
-                        # Detect new web articles found
                         articles = output.get("articles", {})
                         if articles and isinstance(articles, dict):
                             new_articles = []
@@ -189,7 +190,6 @@ async def research(request: Request, research_request: ResearchRequest):
                                     f"event: articles\ndata: {json.dumps(batch)}\n\n"
                                 )
 
-                        # Detect new academic papers found
                         papers = output.get("academic_papers", [])
                         if papers and len(papers) > num_papers_seen:
                             batch = papers[num_papers_seen:]
@@ -205,7 +205,6 @@ async def research(request: Request, research_request: ResearchRequest):
                                     })}\n\n"
                                 )
 
-                        # Detect newly extracted/analyzed papers
                         analyses = output.get("paper_analyses", {})
                         if analyses and isinstance(analyses, dict):
                             for pid, analysis in analyses.items():
@@ -257,10 +256,8 @@ async def research(request: Request, research_request: ResearchRequest):
                 log_queue.put_nowait(None)
                 root_logger.removeHandler(handler)
 
-        # --- Run the research in a background thread ---
         threading.Thread(target=run_research).start()
 
-        # --- Stream the logs ---
         while True:
             try:
                 log_message = await asyncio.wait_for(log_queue.get(), timeout=10)
@@ -282,7 +279,6 @@ async def research(request: Request, research_request: ResearchRequest):
 @app.get("/research/{research_id}")
 async def get_research(research_id: str):
     """Get a previous research result by ID."""
-    # Validate research_id format to prevent path traversal
     if not re.match(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', research_id):
         raise HTTPException(status_code=400, detail="Invalid research ID format")
     
@@ -310,7 +306,6 @@ async def get_research_history():
 @app.get("/export/{research_id}")
 async def export_research(research_id: str, format: str = "markdown"):
     """Export a research report in the specified format."""
-    # Validate research_id format to prevent path traversal
     if not re.match(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', research_id):
         raise HTTPException(status_code=400, detail="Invalid research ID format")
     
@@ -327,7 +322,6 @@ async def export_research(research_id: str, format: str = "markdown"):
             },
         )
     elif format.lower() == "html":
-        # Define allowed tags and attributes for sanitization
         allowed_tags = [
             "h1",
             "h2",
@@ -360,8 +354,7 @@ async def export_research(research_id: str, format: str = "markdown"):
             "td",
         ]
 
-        # class on <code> carries the figure language (language-mermaid, ...)
-        # that the client-side renderers key on.
+        # class on <code> carries the figure language client renderers key on
         allowed_attributes = {
             "a": ["href", "title", "id"],
             "code": ["class"],
@@ -371,7 +364,7 @@ async def export_research(research_id: str, format: str = "markdown"):
             "td": ["align"],
         }
 
-        # fenced_code: mermaid figures ship as ``` blocks in the markdown
+        # fenced_code keeps mermaid figures as ``` blocks
         raw_html = markdown.markdown(research_data["report"], extensions=["fenced_code"])
         sanitized_html = bleach.clean(
             raw_html, tags=allowed_tags, attributes=allowed_attributes, strip=True
