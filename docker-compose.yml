@@ -1,0 +1,12 @@
+services:
+  deep-research:
+    build: .
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      - CEREBRAS_API_KEY=${CEREBRAS_API_KEY}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - SEMANTIC_SCHOLAR_API_KEY=${SEMANTIC_SCHOLAR_API_KEY}
+    restart: unless-stopped

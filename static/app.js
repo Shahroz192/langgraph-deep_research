@@ -16,6 +16,15 @@ document.addEventListener("DOMContentLoaded", () => {
     // --- Functions ---
 
     /**
+     * HTML-escapes untrusted (LLM/scrape-sourced) strings before interpolation
+     * into sidebar HTML. Reports themselves go through DOMPurify.
+     */
+    const escapeHtml = (value) =>
+        String(value ?? "").replace(/[&<>"']/g, (c) => ({
+            "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+        }[c]));
+
+    /**
      * Creates and appends the research report container.
      * @returns {HTMLElement} The container for the report.
      */
@@ -45,6 +54,54 @@ document.addEventListener("DOMContentLoaded", () => {
             reportContainer.appendChild(html.firstChild);
         }
 
+        // Render figures embedded by the research pipeline.
+        const diagrams = reportContainer.querySelectorAll("code.language-mermaid");
+        if (diagrams.length > 0 && window.mermaid) {
+            mermaid.run({ nodes: diagrams }).catch((e) =>
+                console.warn("Mermaid rendering failed:", e)
+            );
+        }
+
+        reportContainer.querySelectorAll("code.language-chart").forEach((el) => {
+            try {
+                const spec = JSON.parse(el.textContent);
+                const canvas = document.createElement("canvas");
+                el.replaceWith(canvas);
+                new Chart(canvas, {
+                    type: "bar",
+                    data: {
+                        labels: spec.labels,
+                        datasets: spec.series.map((s) => ({
+                            label: s.name,
+                            data: s.data,
+                        })),
+                    },
+                });
+            } catch (e) {
+                console.warn("Chart rendering failed:", e);
+            }
+        });
+
+        if (window.SmilesDrawer) {
+            const drawer = new SmilesDrawer.SmiDrawer();
+            reportContainer.querySelectorAll("code.language-smiles").forEach((el) => {
+                const div = document.createElement("div");
+                div.className = "smiles";
+                div.dataset.smiles = el.textContent;
+                el.replaceWith(div);
+                drawer.draw(div.dataset.smiles, div);
+            });
+        }
+
+        if (window.renderMathInElement) {
+            renderMathInElement(reportContainer, {
+                delimiters: [
+                    { left: "$$", right: "$$", display: true },
+                    { left: "$", right: "$", display: false },
+                ],
+            });
+        }
+
         // Hide welcome message when report is displayed
         const welcomeMessage = document.getElementById("welcome-message");
         if (welcomeMessage) {
@@ -56,9 +113,88 @@ document.addEventListener("DOMContentLoaded", () => {
      * Displays an error message.
      * @param {string} message - The error message to display.
      */
+    const sidebarEl = document.getElementById("sidebar");
+    const sidebarArticles = document.getElementById("sidebar-articles");
+    const sidebarPapers = document.getElementById("sidebar-papers");
+    const sidebarPDFs = document.getElementById("sidebar-pdfs");
+
+    const showSidebar = () => {
+        sidebarEl.classList.add("visible");
+    };
+
+    const addSidebarItem = (container, html) => {
+        const empty = container.querySelector(".sidebar-empty");
+        if (empty) empty.remove();
+        const div = document.createElement("div");
+        div.className = "sidebar-item";
+        div.innerHTML = html;
+        container.appendChild(div);
+        showSidebar();
+    };
+
+    const handleArticlesEvent = (articles) => {
+        if (!Array.isArray(articles)) return;
+        articles.forEach(a => {
+            addSidebarItem(sidebarArticles, `
+                <span class="sidebar-item-icon article-icon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                        <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                    </svg>
+                </span>
+                <div class="sidebar-item-content">
+                    <div class="sidebar-item-title" title="${escapeHtml(a.title)}">${escapeHtml(a.title || a.url)}</div>
+                    <div class="sidebar-item-meta">${escapeHtml(a.source || '')}</div>
+                </div>
+            `);
+        });
+    };
+
+    const handlePaperEvent = (paper) => {
+        addSidebarItem(sidebarPapers, `
+            <span class="sidebar-item-icon paper-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+                    <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                </svg>
+            </span>
+            <div class="sidebar-item-content">
+                <div class="sidebar-item-title" title="${escapeHtml(paper.title)}">${escapeHtml(paper.title)}</div>
+                <div class="sidebar-item-meta">
+                    <span class="badge">${escapeHtml(paper.id)}</span>
+                    ${paper.year ? `<span>${escapeHtml(paper.year)}</span>` : ''}
+                    ${paper.authors?.length ? `<span>${escapeHtml(paper.authors.join(', '))}</span>` : ''}
+                </div>
+            </div>
+        `);
+    };
+
+    const handlePDFExtractedEvent = (pdf) => {
+        addSidebarItem(sidebarPDFs, `
+            <span class="sidebar-item-icon pdf-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/>
+                    <line x1="16" y1="13" x2="8" y2="13"/>
+                    <line x1="16" y1="17" x2="8" y2="17"/>
+                    <polyline points="10 9 9 9 8 9"/>
+                </svg>
+            </span>
+            <div class="sidebar-item-content">
+                <div class="sidebar-item-title" title="${escapeHtml(pdf.title)}">${escapeHtml(pdf.title)}</div>
+                <div class="sidebar-item-meta">
+                    <span class="badge">${escapeHtml(pdf.id)}</span>
+                    ${pdf.methodology ? `<span>${escapeHtml(pdf.methodology)}</span>` : ''}
+                    ${pdf.pages ? `<span>${escapeHtml(pdf.pages)}</span>` : ''}
+                    ${pdf.chunks ? `<span>${escapeHtml(pdf.chunks)}</span>` : ''}
+                </div>
+            </div>
+        `);
+    };
+
     const displayError = (message) => {
         const reportContainer = createReportContainer();
-        reportContainer.innerHTML = `<p class="error">${message}</p>`;
+        reportContainer.innerHTML = `<p class="error">${escapeHtml(message)}</p>`;
         
         // Hide welcome message when error is displayed
         const welcomeMessage = document.getElementById("welcome-message");
@@ -80,6 +216,12 @@ document.addEventListener("DOMContentLoaded", () => {
     const handleResearchSubmit = async () => {
         const topic = topicInput.value.trim();
         if (!topic) return;
+
+        // Reset sidebar
+        sidebarEl.classList.remove("visible");
+        sidebarArticles.innerHTML = '<div class="sidebar-empty">No articles found yet</div>';
+        sidebarPapers.innerHTML = '<div class="sidebar-empty">No papers found yet</div>';
+        sidebarPDFs.innerHTML = '<div class="sidebar-empty">No PDFs extracted yet</div>';
 
         startResearchBtn.disabled = true;
         startResearchBtn.classList.add('loading');
@@ -132,6 +274,12 @@ document.addEventListener("DOMContentLoaded", () => {
                                 latestLog.textContent = data.log;
                                 logMessages.push(data.log);
                                 updateLogHistory();
+                            } else if (event === "articles") {
+                                handleArticlesEvent(data);
+                            } else if (event === "paper") {
+                                handlePaperEvent(data);
+                            } else if (event === "pdf_extracted") {
+                                handlePDFExtractedEvent(data);
                             } else if (event === "report") {
                                 displayReport(data.report);
                                 resetUI();

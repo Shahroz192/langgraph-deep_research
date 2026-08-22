@@ -17,7 +17,6 @@
         <main class="content-wrapper">
             <div id="welcome-message">
                 <h1 class="main-title">Deep Research Agent</h1>
-                <p class="subtitle">Your AI-powered research assistant</p>
             </div>
 
             <div class="search-form-wrapper">
@@ -52,7 +51,30 @@
                 </button>
                 <div id="log-history" class="log-history" style="display: none;"></div>
             </div>
+
+            <div id="report-area"></div>
         </main>
+
+        <aside class="sidebar" id="sidebar">
+            <div class="sidebar-section">
+                <h3 class="sidebar-heading">Web Articles</h3>
+                <div id="sidebar-articles" class="sidebar-list">
+                    <div class="sidebar-empty">No articles found yet</div>
+                </div>
+            </div>
+            <div class="sidebar-section">
+                <h3 class="sidebar-heading">Academic Papers</h3>
+                <div id="sidebar-papers" class="sidebar-list">
+                    <div class="sidebar-empty">No papers found yet</div>
+                </div>
+            </div>
+            <div class="sidebar-section">
+                <h3 class="sidebar-heading">Extracted PDFs</h3>
+                <div id="sidebar-pdfs" class="sidebar-list">
+                    <div class="sidebar-empty">No PDFs extracted yet</div>
+                </div>
+            </div>
+        </aside>
 
         <!-- Hidden elements needed for JS functionality -->
         <div id="chat-container" style="display: none;">
@@ -63,6 +85,17 @@
 
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.0.6/purify.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/smiles-drawer@2.0.3/dist/smiles-drawer.min.js"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+    <script>
+        if (window.mermaid) {
+            mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
+        }
+    </script>
     <script src="/static/app.js"></script>
 </body>
 

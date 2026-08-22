@@ -5,39 +5,26 @@ import threading
 import time
 import socket
 import ipaddress
-from urllib.parse import urlparse
+from io import BytesIO
+from urllib.parse import urljoin, urlparse
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Optional, Dict, Any
 from bs4 import BeautifulSoup
 from ddgs import DDGS
 from langchain_core.tools import tool
-from sentence_transformers import SentenceTransformer
-from sklearn.metrics.pairwise import cosine_similarity
-import structlog
 from enum import Enum
+import arxiv
+import httpx
+import PyPDF2
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
 from .config import config
+from .paper_store import add_chunks, upsert_paper
 
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
-structlog.configure(
-    processors=[
-        structlog.stdlib.filter_by_level,
-        structlog.stdlib.add_logger_name,
-        structlog.stdlib.add_log_level,
-        structlog.stdlib.PositionalArgumentsFormatter(),
-        structlog.processors.TimeStamper(fmt="iso"),
-        structlog.processors.StackInfoRenderer(),
-        structlog.processors.format_exc_info,
-        structlog.processors.JSONRenderer(),
-    ],
-    context_class=dict,
-    logger_factory=structlog.stdlib.LoggerFactory(),
-    wrapper_class=structlog.stdlib.BoundLogger,
-    cache_logger_on_first_use=True,
-)
-
-
 class CircuitState(Enum):
     CLOSED = 1
     OPEN = 2
@@ -63,10 +50,8 @@ class CircuitBreaker:
         with self.lock:
             if self.state == CircuitState.OPEN:
                 if time.monotonic() - self.last_failure_time > self.timeout:
-                    logger.info("Circuit breaker transitioning to HALF_OPEN state")
                     self.state = CircuitState.HALF_OPEN
                 else:
-                    logger.warning("Circuit breaker is OPEN, rejecting call")
                     raise CircuitBreakerOpen("Circuit breaker is OPEN")
 
         try:
@@ -79,10 +64,6 @@ class CircuitBreaker:
 
     def on_success(self):
         with self.lock:
-            if self.state != CircuitState.CLOSED:
-                logger.info(
-                    f"Circuit breaker transitioning to CLOSED state from {self.state}"
-                )
             self.failure_count = 0
             self.last_failure_time = None
             self.state = CircuitState.CLOSED
@@ -91,11 +72,7 @@ class CircuitBreaker:
         with self.lock:
             self.failure_count += 1
             self.last_failure_time = time.monotonic()
-            logger.warning(f"Circuit breaker failure count: {self.failure_count}")
             if self.failure_count >= self.failure_threshold:
-                logger.error(
-                    f"Circuit breaker transitioning to OPEN state after {self.failure_count} failures"
-                )
                 self.state = CircuitState.OPEN
 
 
@@ -115,6 +92,45 @@ TIMEOUT = config.TIMEOUT
 
 # URL validation constants
 ALLOWED_URL_SCHEMES = ("http", "https")
+SOURCE_STOPWORDS = {
+    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
+    "has", "have", "how", "in", "is", "it", "of", "on", "or", "that",
+    "the", "their", "this", "to", "was", "were", "what", "when", "with",
+}
+
+
+def _source_terms(text: str) -> set[str]:
+    terms = set()
+    for term in re.findall(r"[a-z0-9]+", text.lower()):
+        if term not in SOURCE_STOPWORDS and len(term) > 2:
+            terms.add(term[:-1] if term.endswith("s") and len(term) > 3 else term)
+    return terms
+
+
+def is_relevant_search_result(result: dict, topic: str) -> bool:
+    """Reject malformed or off-topic results before spending time scraping them."""
+    if not isinstance(result, dict):
+        return False
+    url = result.get("url", "")
+    parsed = urlparse(url)
+    if (
+        not url
+        or parsed.scheme not in ALLOWED_URL_SCHEMES
+        or not parsed.hostname
+    ):
+        return False
+
+    topic_terms = _source_terms(f"{topic} {result.get('query', '')}")
+    if len(topic_terms) < 2:
+        return True
+
+    result_terms = _source_terms(
+        f"{result.get('title', '')} {result.get('content', '')}"
+    )
+    # Search engines occasionally return a valid URL whose title is unrelated
+    # to the query.  Relevance is determined from the returned evidence, not
+    # from a hand-maintained list of domains.
+    return len(topic_terms & result_terms) >= min(2, len(topic_terms))
 
 
 def is_safe_url(url: str) -> bool:
@@ -185,15 +201,6 @@ def is_safe_url(url: str) -> bool:
         logger.error(f"URL validation error for {url}: {e}")
         return False
 
-# Initialize sentence transformer model for semantic similarity
-try:
-    semantic_model = SentenceTransformer("all-MiniLM-L6-v2")
-    logger.info("Semantic similarity model loaded successfully")
-except Exception as e:
-    logger.error(f"Failed to load semantic model: {e}")
-    semantic_model = None
-
-
 def set_max_workers(max_workers: int):
     """Set the maximum number of workers for parallel processing."""
     global MAX_WORKERS
@@ -223,11 +230,9 @@ def search(query: str):
 
     for attempt in range(MAX_RETRIES):
         try:
-            logger.info(f"Searching for: {query} (attempt {attempt + 1})")
-
             def ddgs_search():
                 with DDGS() as ddgs:
-                    return list(ddgs.text(query, max_results=3))
+                    return list(ddgs.text(query, max_results=8))
 
             results = search_circuit_breaker.call(ddgs_search)
 
@@ -244,18 +249,18 @@ def search(query: str):
             for res in results:
                 if res and isinstance(res, dict):
                     formatted_results.append(
-                        {"url": res.get("href", ""), "content": res.get("body", "")}
+                        {
+                            "url": res.get("href", ""),
+                            "title": res.get("title", ""),
+                            "content": res.get("body", ""),
+                            "query": query,
+                        }
                     )
 
             logger.info(f"Found {len(formatted_results)} results for query: {query}")
             return formatted_results
 
-        except CircuitBreakerOpen as e:
-            logger.error(
-                f"Circuit breaker is open for search, returning empty results: {e}"
-            )
-            return []
-        except Exception as e:
+        except Exception:
             logger.error(f"Error during search (attempt {attempt + 1})")
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
@@ -297,11 +302,6 @@ def search_parallel(queries: list[str]):
                     successful_queries += 1
                 else:
                     failed_queries += 1
-            except CircuitBreakerOpen as e:
-                logger.error(
-                    f"Circuit breaker open during parallel search for query '{query}': {e}"
-                )
-                failed_queries += 1
             except Exception as e:
                 logger.error(f"Error during parallel search for query '{query}': {e}")
                 failed_queries += 1
@@ -312,16 +312,15 @@ def search_parallel(queries: list[str]):
     duplicate_count = 0
 
     for result in all_results:
-        url = result["url"]
+        url = result.get("url", "")
+        if not url:
+            continue
         if url not in seen_urls:
             seen_urls[url] = True
             unique_results.append(result)
         else:
             duplicate_count += 1
 
-    logger.info(
-        f"Search parallel processing completed: {successful_queries} successful, {failed_queries} failed, {duplicate_count} duplicates removed"
-    )
     return unique_results
 
 
@@ -356,16 +355,28 @@ def scrape(url: str):
 
     for attempt in range(MAX_RETRIES):
         try:
-            logger.info(f"Scraping URL: {url} (attempt {attempt + 1})")
-
             headers = {
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
             }
 
             def get_url():
-                response = requests.get(url, timeout=SCRAPE_TIMEOUT, headers=headers)
-                response.raise_for_status()
-                return response
+                current_url = url
+                for _ in range(3):
+                    response = requests.get(
+                        current_url,
+                        timeout=SCRAPE_TIMEOUT,
+                        headers=headers,
+                        allow_redirects=False,
+                    )
+                    if not response.is_redirect:
+                        response.raise_for_status()
+                        return response
+                    location = response.headers.get("Location")
+                    next_url = urljoin(current_url, location or "")
+                    if not is_safe_url(next_url):
+                        raise requests.RequestException("Unsafe redirect blocked")
+                    current_url = next_url
+                raise requests.RequestException("Too many redirects")
 
             response = scrape_circuit_breaker.call(get_url)
             soup = BeautifulSoup(response.content, "html.parser")
@@ -418,45 +429,38 @@ def scrape(url: str):
                             pub_date = date_text
                             break
 
-            logger.info(
-                f"Successfully scraped {len(cleaned_text)} characters from {url}"
-            )
             return {
                 "content": cleaned_text,
                 "title": title,
                 "publication_date": pub_date,
             }
-        except CircuitBreakerOpen as e:
-            logger.error(
-                f"Circuit breaker is open for scraping {url}, returning None: {e}"
-            )
-            return None
-        except requests.RequestException as e:
-            logger.error(f"Error scraping {url} (attempt {attempt + 1})")
+        except requests.HTTPError as exc:
+            status = exc.response.status_code if exc.response is not None else None
+            if status in {401, 403, 404, 410}:
+                logger.warning("Permanent scrape failure for %s: HTTP %s", url, status)
+                return None
+            logger.warning("Transient scrape failure for %s: HTTP %s", url, status)
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
             else:
-                # Return a minimal result with generic error message (no internal details)
-                logger.exception("Scraping failed after all retries")
-                return {
-                    "content": "Scraping failed after multiple attempts. Please try again later.",
-                    "title": "",
-                    "publication_date": None,
-                }
-        except Exception as e:
+                return None
+        except requests.exceptions.SSLError:
+            logger.warning("Invalid TLS certificate for %s; skipping", url)
+            return None
+        except requests.RequestException:
+            logger.warning(f"Error scraping {url} (attempt {attempt + 1})")
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(BACKOFF_FACTOR**attempt)
+            else:
+                return None
+        except Exception:
             logger.error(
                 f"Unexpected error scraping {url} (attempt {attempt + 1})"
             )
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
             else:
-                # Return a minimal result with generic error message (no internal details)
-                logger.exception("Scraping failed after all retries")
-                return {
-                    "content": "Scraping failed after multiple attempts. Please try again later.",
-                    "title": "",
-                    "publication_date": None,
-                }
+                return None
 
 
 def scrape_parallel(urls: list[str]):
@@ -473,10 +477,6 @@ def scrape_parallel(urls: list[str]):
     successful_scrapes = 0
     failed_scrapes = 0
 
-    logger.info(
-        f"Starting parallel scraping of {len(urls)} URLs with {MAX_WORKERS} workers"
-    )
-
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
         future_to_url = {executor.submit(scrape.invoke, url): url for url in urls}
         for future in as_completed(future_to_url):
@@ -488,26 +488,17 @@ def scrape_parallel(urls: list[str]):
                     successful_scrapes += 1
                 else:
                     failed_scrapes += 1
-            except CircuitBreakerOpen as e:
-                logger.error(
-                    f"Circuit breaker open during parallel scraping of URL '{url}': {e}"
-                )
-                scraped_content[url] = None
-                failed_scrapes += 1
             except Exception as e:
                 logger.error(f"Error during parallel scraping of URL '{url}': {e}")
                 scraped_content[url] = None
                 failed_scrapes += 1
 
-    logger.info(
-        f"Scraping completed: {successful_scrapes} successful, {failed_scrapes} failed"
-    )
     return scraped_content
 
 
 def calculate_relevance_score(content: str, topic: str) -> float:
     """
-    Calculate a relevance score for content based on the research topic using semantic similarity.
+    Calculate a relevance score for content based on keyword overlap.
 
     Args:
         content (str): The content to evaluate
@@ -516,33 +507,12 @@ def calculate_relevance_score(content: str, topic: str) -> float:
     Returns:
         float: A relevance score between 0 and 1
     """
-    # If semantic model is not available, fall back to keyword matching
-    if semantic_model is None:
-        return calculate_keyword_relevance_score(content, topic)
-
-    try:
-        # For very short content, use keyword matching as semantic similarity may not be reliable
-        if len(content.strip()) < 50:
-            return calculate_keyword_relevance_score(content, topic)
-
-        # Encode the topic and content
-        topic_embedding = semantic_model.encode([topic])
-        content_embedding = semantic_model.encode([content[:5000]])
-        # Calculate cosine similarity
-        similarity = cosine_similarity(topic_embedding, content_embedding)[0][0]
-
-        # Normalize to 0-1 range (cosine similarity can be -1 to 1)
-        normalized_score = (similarity + 1) / 2
-
-        return normalized_score
-    except Exception as e:
-        logger.error(f"Error calculating semantic similarity: {e}")
-        return calculate_keyword_relevance_score(content, topic)
+    return calculate_keyword_relevance_score(content, topic)
 
 
 def calculate_keyword_relevance_score(content: str, topic: str) -> float:
     """
-    Calculate a relevance score using keyword matching (fallback method).
+    Calculate a relevance score using keyword matching.
 
     Args:
         content (str): The content to evaluate
@@ -551,13 +521,15 @@ def calculate_keyword_relevance_score(content: str, topic: str) -> float:
     Returns:
         float: A relevance score between 0 and 1
     """
-    content_lower = content.lower()
-    topic_lower = topic.lower()
-    topic_words = topic_lower.split()
-    word_matches = sum(1 for word in topic_words if word in content_lower)
-    if len(content) == 0:
+    if not content:
         return 0.0
-    score = (word_matches / len(topic_words)) * min(len(content) / 1000, 1.0)
+    topic_terms = _source_terms(topic)
+    content_terms = _source_terms(content)
+    if not topic_terms:
+        return 0.0
+    score = (len(topic_terms & content_terms) / len(topic_terms)) * min(
+        len(content) / 1000, 1.0
+    )
     return min(score, 1.0)
 
 
@@ -572,18 +544,463 @@ def assess_source_credibility(url: str) -> float:
         float: A credibility score between 0 and 1
     """
 
-    # Check for credible domains
+    hostname = (urlparse(url).hostname or "").lower().removeprefix("www.")
+
+    # Check for credible domains using the hostname, not a substring in the URL.
     for domain in config.CREDIBLE_DOMAINS:
-        if domain in url:
+        if hostname == domain or hostname.endswith(f".{domain}"):
             return 0.9
 
     # Check for less credible domains
     for domain in config.LESS_CREDIBLE_DOMAINS:
-        if domain in url:
+        if hostname == domain or hostname.endswith(f".{domain}"):
             return 0.3
 
     # Default score for unknown domains
     return 0.6
+
+
+ACADEMIC_STOPWORDS = SOURCE_STOPWORDS | {
+    "about", "best", "breakthroughs", "current", "debate", "guide",
+    "latest", "paper", "papers", "practical", "research", "review",
+    "studies", "study", "trends",
+}
+
+
+def _academic_terms(text: str) -> set[str]:
+    return {
+        term[:-1] if term.endswith("s") and len(term) > 3 else term
+        for term in re.findall(r"[a-z0-9]+", text.lower())
+        if term not in ACADEMIC_STOPWORDS and not term.isdigit() and len(term) > 2
+    }
+
+
+def academic_relevance_score(paper: dict, topic: str) -> float:
+    """Score an academic result while requiring topic evidence in its title.
+
+    Generic words such as ``LLM`` occur in papers from many unrelated fields.
+    Requiring two topic terms in the title for a broad query prevents those
+    papers from entering the expensive PDF-analysis stage.
+    """
+    topic_terms = _academic_terms(topic)
+    title_terms = _academic_terms(paper.get("title", ""))
+    summary_terms = _academic_terms(paper.get("summary", ""))
+    if not topic_terms:
+        return 0.0
+
+    title_overlap = len(topic_terms & title_terms)
+    summary_overlap = len(topic_terms & summary_terms)
+    minimum_title_overlap = 2 if len(topic_terms) >= 3 else 1
+    if title_overlap < minimum_title_overlap:
+        return 0.0
+
+    title_score = title_overlap / len(topic_terms)
+    summary_score = min(summary_overlap / len(topic_terms), 1.0)
+    return min(1.0, (title_score * 0.75) + (summary_score * 0.25))
+
+
+# Academic search circuit breakers
+arxiv_circuit_breaker = CircuitBreaker(failure_threshold=3, timeout=30)
+semantic_scholar_circuit_breaker = CircuitBreaker(failure_threshold=3, timeout=30)
+pdf_circuit_breaker = CircuitBreaker(failure_threshold=3, timeout=60)
+semantic_scholar_rate_lock = threading.Lock()
+semantic_scholar_last_request = 0.0
+SEMANTIC_SCHOLAR_MIN_INTERVAL = 1.0
+
+
+def _wait_for_semantic_scholar_slot() -> None:
+    global semantic_scholar_last_request
+    with semantic_scholar_rate_lock:
+        now = time.monotonic()
+        delay = SEMANTIC_SCHOLAR_MIN_INTERVAL - (now - semantic_scholar_last_request)
+        if delay > 0:
+            time.sleep(delay)
+        semantic_scholar_last_request = time.monotonic()
+
+
+@tool("arxiv_search")
+def arxiv_search(query: str, max_results: int = 25, sort_by: str = "relevance"):
+    """
+    Search academic papers on arXiv.
+
+    Args:
+        query: Search query
+        max_results: Max results (default: 25)
+        sort_by: "relevance", "date-desc", or "date-asc"
+
+    Returns:
+        List of {id, title, authors, summary, published, pdf_url, categories}
+    """
+    if not query or not isinstance(query, str) or not query.strip():
+        logger.error(f"Invalid arxiv search query: {query}")
+        return []
+
+    for attempt in range(MAX_RETRIES):
+        try:
+            logger.info(f"arXiv search: {query} (attempt {attempt + 1})")
+
+            sort_mapping = {
+                "relevance": arxiv.SortCriterion.Relevance,
+                "date-desc": arxiv.SortCriterion.SubmittedDate,
+                "date-asc": arxiv.SortCriterion.SubmittedDate,
+            }
+            sort_order_mapping = {
+                "relevance": arxiv.SortOrder.Descending,
+                "date-desc": arxiv.SortOrder.Descending,
+                "date-asc": arxiv.SortOrder.Ascending,
+            }
+
+            sort_criterion = sort_mapping.get(sort_by, arxiv.SortCriterion.Relevance)
+            sort_order = sort_order_mapping.get(sort_by, arxiv.SortOrder.Descending)
+
+            def do_search():
+                search_obj = arxiv.Search(
+                    query=query,
+                    max_results=max_results,
+                    sort_by=sort_criterion,
+                    sort_order=sort_order,
+                )
+                client = arxiv.Client(
+                    page_size=max_results,
+                    delay_seconds=3,
+                    num_retries=MAX_RETRIES,
+                )
+                papers = []
+                for result in client.results(search_obj):
+                    papers.append({
+                        "id": result.entry_id.split("/")[-1],
+                        "title": result.title,
+                        "authors": [a.name for a in result.authors],
+                        "summary": result.summary,
+                        "published": result.published.strftime("%Y-%m-%d") if result.published else None,
+                        "pdf_url": result.pdf_url,
+                        "categories": result.categories,
+                        "source": "arxiv",
+                        "query": query,
+                    })
+                return papers
+
+            results = arxiv_circuit_breaker.call(do_search)
+            logger.info(f"arXiv search found {len(results)} papers for: {query}")
+            return results
+
+        except CircuitBreakerOpen as e:
+            logger.error(f"arXiv circuit breaker open: {e}")
+            return []
+        except Exception as e:
+            logger.error(f"arXiv search error (attempt {attempt + 1}): {e}")
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(BACKOFF_FACTOR ** attempt)
+            else:
+                logger.exception("arXiv search failed after all retries")
+                return []
+
+
+@tool("semantic_scholar_search")
+def semantic_scholar_search(query: str, limit: int = 20):
+    """
+    Search academic papers on Semantic Scholar.
+
+    Args:
+        query: Search query
+        limit: Max results (default: 20)
+
+    Returns:
+        List of {id, title, authors, summary, year, citation_count, pdf_url, venue, source}
+    """
+    if not query or not isinstance(query, str) or not query.strip():
+        logger.error(f"Invalid semantic scholar query: {query}")
+        return []
+
+    for attempt in range(MAX_RETRIES):
+        try:
+            logger.info(f"Semantic Scholar search: {query} (attempt {attempt + 1})")
+
+            def do_search():
+                _wait_for_semantic_scholar_slot()
+                headers = {"Accept": "application/json"}
+                if config.SEMANTIC_SCHOLAR_API_KEY:
+                    headers["x-api-key"] = config.SEMANTIC_SCHOLAR_API_KEY
+
+                params = {
+                    "query": query,
+                    "limit": min(limit, 100),
+                    "fields": "title,authors,abstract,year,citationCount,openAccessPdf,venue,externalIds",
+                }
+                with httpx.Client(timeout=30.0) as client:
+                    resp = client.get(
+                        "https://api.semanticscholar.org/graph/v1/paper/search",
+                        params=params,
+                        headers=headers,
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+
+                results = []
+                for paper in data.get("data", []):
+                    paper_id = paper.get("paperId", "")
+                    ext_ids = paper.get("externalIds", {}) or {}
+                    arxiv_id = ext_ids.get("ArXiv", "")
+
+                    pdf_url = None
+                    oa_pdf = paper.get("openAccessPdf")
+                    if oa_pdf and isinstance(oa_pdf, dict):
+                        pdf_url = oa_pdf.get("url")
+
+                    authors = [a.get("name", "") for a in (paper.get("authors") or [])]
+
+                    results.append({
+                        "id": paper_id,
+                        "arxiv_id": arxiv_id,
+                        "title": paper.get("title", ""),
+                        "authors": authors,
+                        "summary": paper.get("abstract", ""),
+                        "year": paper.get("year"),
+                        "citation_count": paper.get("citationCount", 0),
+                        "pdf_url": pdf_url,
+                        "venue": paper.get("venue", ""),
+                        "source": "semantic_scholar",
+                        "query": query,
+                    })
+                return results
+
+            results = semantic_scholar_circuit_breaker.call(do_search)
+            logger.info(f"Semantic Scholar found {len(results)} papers for: {query}")
+            return results
+
+        except CircuitBreakerOpen as e:
+            logger.error(f"Semantic Scholar circuit breaker open: {e}")
+            return []
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 429:
+                logger.warning("Semantic Scholar rate limit reached; skipping remaining retry attempts")
+                return []
+            logger.error(f"Semantic Scholar error (attempt {attempt + 1}): {e}")
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(BACKOFF_FACTOR ** attempt)
+            else:
+                return []
+        except Exception as e:
+            logger.error(f"Semantic Scholar error (attempt {attempt + 1}): {e}")
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(BACKOFF_FACTOR ** attempt)
+            else:
+                logger.exception("Semantic Scholar search failed after all retries")
+                return []
+
+
+@tool("download_paper_pdf")
+def download_paper_pdf(paper_id: str, source: str = "arxiv"):
+    """
+    Download and extract text from a paper PDF.
+
+    Args:
+        paper_id: Paper ID (e.g., "2301.07041")
+        source: "arxiv" only — arbitrary URL fetching is rejected to avoid SSRF.
+
+    Returns:
+        dict with {paper_id, text, title, pages, status}
+    """
+    if not paper_id or not isinstance(paper_id, str):
+        logger.error(f"Invalid paper_id: {paper_id}")
+        return {"paper_id": paper_id, "status": "error", "error": "invalid paper_id"}
+
+    for attempt in range(MAX_RETRIES):
+        try:
+            pdf_url = None
+            title = ""
+
+            if source == "arxiv":
+                logger.info(f"Resolving arXiv paper {paper_id}")
+
+                def resolve_arxiv():
+                    search_obj = arxiv.Search(id_list=[paper_id])
+                    client = arxiv.Client(
+                        page_size=1,
+                        delay_seconds=3,
+                        num_retries=MAX_RETRIES,
+                    )
+                    for result in client.results(search_obj):
+                        return result.pdf_url, result.title
+                    return None, None
+
+                pdf_url, title = pdf_circuit_breaker.call(resolve_arxiv)
+                if not pdf_url:
+                    return {"paper_id": paper_id, "status": "error", "error": "paper not found on arXiv"}
+
+            else:
+                return {"paper_id": paper_id, "status": "error", "error": f"unknown source: {source}"}
+
+            logger.info(f"Downloading PDF: {pdf_url}")
+
+            def download_pdf():
+                resp = requests.get(pdf_url, timeout=config.PDF_DOWNLOAD_TIMEOUT)
+                resp.raise_for_status()
+                return resp.content
+
+            pdf_content = pdf_circuit_breaker.call(download_pdf)
+
+            pdf_file = BytesIO(pdf_content)
+            pdf_reader = PyPDF2.PdfReader(pdf_file)
+            pages = len(pdf_reader.pages)
+
+            text_parts = []
+            for page in pdf_reader.pages:
+                extracted = page.extract_text()
+                if extracted:
+                    text_parts.append(extracted)
+            full_text = "\n\n".join(text_parts)
+
+            logger.info(
+                f"Extracted {len(full_text)} chars from {pages} pages for paper {paper_id}"
+            )
+            return {
+                "paper_id": paper_id,
+                "text": full_text,
+                "title": title,
+                "pages": pages,
+                "status": "success",
+            }
+
+        except CircuitBreakerOpen as e:
+            logger.error(f"PDF circuit breaker open: {e}")
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(BACKOFF_FACTOR ** attempt)
+            else:
+                return {"paper_id": paper_id, "status": "error", "error": "circuit breaker open"}
+        except Exception as e:
+            logger.error(f"PDF download error (attempt {attempt + 1}): {e}")
+            if attempt < MAX_RETRIES - 1:
+                time.sleep(BACKOFF_FACTOR ** attempt)
+            else:
+                logger.exception("PDF download failed after all retries")
+                return {"paper_id": paper_id, "status": "error", "error": str(e)}
+
+
+@tool("chunk_paper_text")
+def chunk_paper_text(text: str, paper_id: str, chunk_meta: Optional[Dict[str, Any]] = None):
+    """
+    Chunk paper text and store the chunks for citation verification.
+
+    Args:
+        text: Full paper text
+        paper_id: Paper ID for storage
+        chunk_meta: Optional metadata dict
+
+    Returns:
+        dict with {paper_id, chunks_count, total_chunks, status}
+    """
+    if not text or not paper_id:
+        return {"paper_id": paper_id, "chunks_count": 0, "status": "error", "error": "missing text or paper_id"}
+
+    try:
+        logger.info(f"Chunking {len(text)} chars for paper {paper_id}")
+
+        text_splitter = RecursiveCharacterTextSplitter(
+            chunk_size=config.CHUNK_SIZE,
+            chunk_overlap=config.CHUNK_OVERLAP,
+        )
+        chunks = text_splitter.split_text(text)
+        logger.info(f"Split into {len(chunks)} chunks")
+
+        stored = [
+            {
+                "chunk_id": f"{paper_id}:{i}",
+                "chunk_index": i,
+                "text": chunk_text,
+                "chunk_meta": chunk_meta or {},
+            }
+            for i, chunk_text in enumerate(chunks)
+        ]
+        add_chunks(paper_id, stored)
+
+        logger.info(f"Stored {len(stored)} chunks for paper {paper_id}")
+        return {
+            "paper_id": paper_id,
+            "chunks_count": len(stored),
+            "total_chunks": len(stored),
+            "status": "success",
+        }
+
+    except Exception as e:
+        logger.exception(f"chunk_paper_text failed for paper {paper_id}")
+        return {"paper_id": paper_id, "status": "error", "error": str(e)}
+
+
+def academic_search_parallel(queries: list[str], sources: Optional[list[str]] = None):
+    """
+    Search multiple academic sources in parallel.
+
+    Args:
+        queries: List of search queries
+        sources: Which sources to search (default: ["arxiv", "semantic_scholar"])
+
+    Returns:
+        Combined deduplicated results from all sources
+    """
+    if sources is None:
+        sources = ["arxiv", "semantic_scholar"]
+
+    all_results = []
+
+    with ThreadPoolExecutor(max_workers=config.MAX_WORKERS) as executor:
+        futures = []
+        for query in queries:
+            for source in sources:
+                if source == "arxiv":
+                    futures.append(
+                        executor.submit(
+                            arxiv_search.func, query, config.ARXIV_MAX_RESULTS
+                        )
+                    )
+                elif source == "semantic_scholar":
+                    futures.append(
+                        executor.submit(
+                            semantic_scholar_search.func, query, config.SEMANTIC_SCHOLAR_LIMIT
+                        )
+                    )
+
+        for future in as_completed(futures):
+            try:
+                results = future.result(timeout=60)
+                if results:
+                    all_results.extend(results)
+            except Exception as e:
+                logger.error(f"Error in academic_search_parallel: {e}")
+
+    seen_ids = set()
+    unique_results = []
+    for paper in all_results:
+        dedup_key = paper.get("arxiv_id") or paper.get("id")
+        if dedup_key not in seen_ids:
+            seen_ids.add(dedup_key)
+            unique_results.append(paper)
+
+    logger.info(
+        f"Academic search parallel: {len(queries)} queries across {sources}, "
+        f"{len(unique_results)} unique results"
+    )
+    return unique_results
+
+
+@tool("persist_paper")
+def persist_paper(paper_data: dict):
+    """
+    Store or update a paper in the in-process store.
+
+    Args:
+        paper_data: Dict with id, title, authors, summary, published, categories, pdf_url, source
+
+    Returns:
+        dict with {status, paper_id}
+    """
+    paper_id = paper_data.get("id")
+    if not paper_id:
+        return {"status": "error", "error": "missing paper id"}
+
+    upsert_paper(paper_data)
+    logger.info(f"Persisted paper {paper_id}")
+    return {"status": "success", "paper_id": paper_id}
 
 
 def filter_and_score_content(
@@ -605,14 +1022,27 @@ def filter_and_score_content(
         if not content:
             continue
 
-        # Calculate relevance score using semantic similarity
-        relevance_score = calculate_relevance_score(content, topic)
+        content_text = content if isinstance(content, str) else content.get("content", "")
+        title = "" if isinstance(content, str) else content.get("title", "")
+        if not content_text:
+            continue
+
+        searchable_text = f"{title}\n{content_text}"
+        topic_terms = _source_terms(topic)
+        overlap = len(topic_terms & _source_terms(searchable_text))
+        required_overlap = 2 if len(topic_terms) >= 3 else 1
+        if overlap < required_overlap:
+            continue
+
+        relevance_score = calculate_relevance_score(searchable_text, topic)
 
         # Assess source credibility
         credibility_score = assess_source_credibility(url)
 
-        # Combine scores (weighted average, with more weight on relevance)
-        combined_score = 0.8 * relevance_score + 0.2 * credibility_score
+        # Multiplicative gate: a low-credibility domain must clear the relevance
+        # bar on its own merits and cannot win on keyword stuffing alone, the way
+        # it can under a weighted average.
+        combined_score = relevance_score * (0.5 + credibility_score)
 
         if combined_score >= min_score:
             # Preserve all original fields and add score fields

@@ -1,7 +1,7 @@
 """Configuration settings for the LangGraph Deep Research application."""
 
 import os
-from typing import List
+from typing import List, Optional
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -9,10 +9,6 @@ load_dotenv()
 
 class Config:
     """Application configuration."""
-
-    # LLM Settings
-    CEREBRAS_API_KEY = os.getenv("CEREBRAS_API_KEY")
-    LLM_MODEL = "qwen-3-235b-a22b-instruct-2507"
 
     # Research Settings
     DEFAULT_RESEARCH_DEPTH = "normal"
@@ -27,11 +23,13 @@ class Config:
     TIMEOUT = 60
 
     # Credibility Settings
+    # No bare open TLDs ("org", "com", "net") here: endswith matching would grant
+    # 0.9 to every site on them. Restricted registries (.edu, .gov, .mil) are fine.
     CREDIBLE_DOMAINS: List[str] = [
         "edu",
         "gov",
-        "org",
         "mil",
+        "ac.uk",
         "nature.com",
         "science.org",
         "ieee.org",
@@ -41,6 +39,11 @@ class Config:
         "elsevier.com",
         "nih.gov",
         "arxiv.org",
+        "aclanthology.org",
+        "openreview.net",
+        "proceedings.mlr.press",
+        "neurips.cc",
+        "jmlr.org",
         "researchgate.net",
         "scholar.google.com",
         "reuters.com",
@@ -69,6 +72,30 @@ class Config:
         "infowars.com",
         "naturalnews.com",
     ]
+
+    # Academic Sources
+    SEMANTIC_SCHOLAR_API_KEY: Optional[str] = os.getenv("SEMANTIC_SCHOLAR_API_KEY")
+    ARXIV_MAX_RESULTS: int = 25
+    SEMANTIC_SCHOLAR_LIMIT: int = 20
+
+    # PDF Processing
+    CHUNK_SIZE: int = 1000
+    CHUNK_OVERLAP: int = 200
+    MAX_PDF_SIZE_MB: int = 50
+    PDF_DOWNLOAD_TIMEOUT: int = 120
+
+    # Google Gemini (analysis + report generation via gemini_llm)
+    GOOGLE_API_KEY: Optional[str] = os.getenv("GOOGLE_API_KEY") or os.getenv(
+        "GEMINI_API_KEY"
+    )
+
+    # kilo.ai fallback (OpenAI-compatible gateway; used when a Gemini call fails)
+    KILO_API_KEY: Optional[str] = os.getenv("KILO_API_KEY")
+    KILO_BASE_URL: str = os.getenv("KILO_BASE_URL", "https://api.kilo.ai/api/gateway")
+    KILO_MODEL: str = os.getenv("KILO_MODEL", "tencent/hy3:free")
+
+    # LangGraph recursion limit
+    MAX_RECURSION_LIMIT: int = int(os.getenv("MAX_RECURSION_LIMIT", "100"))
 
 
 config = Config()

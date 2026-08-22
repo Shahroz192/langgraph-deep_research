@@ -5,7 +5,7 @@ import threading
 from datetime import datetime
 import asyncio
 import json
-from queue import Queue
+from html import escape
 from fastapi.responses import StreamingResponse, FileResponse, Response
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,49 +17,21 @@ from slowapi.errors import RateLimitExceeded
 import uuid
 import markdown
 import bleach
+from collections import OrderedDict
 
-from langgraph_deep_research.graph import create_agent
+from langgraph_deep_research.graph import create_agent, get_research_config
+from langgraph_deep_research.config import config
+from langgraph_deep_research.llm_config import configured_llm_backends
 
 logger = logging.getLogger(__name__)
-
-# --- Recursion limit configuration ---
-DEFAULT_RECURSION_LIMIT = 50
-MIN_RECURSION_LIMIT = 1
-MAX_RECURSION_LIMIT = 100
 
 
 def get_recursion_limit() -> int:
     """
-    Get the recursion limit from environment with validation and safe defaults.
-
-    Falls back to DEFAULT_RECURSION_LIMIT if the env var is missing or invalid,
-    and enforces MIN/MAX bounds to prevent unbounded recursion.
+    Get the recursion limit from the centralized config.
+    Can be overridden via MAX_RECURSION_LIMIT env var.
     """
-    raw_value = os.getenv("MAX_RECURSION_LIMIT")
-    if raw_value is None:
-        return DEFAULT_RECURSION_LIMIT
-    try:
-        value = int(raw_value)
-    except ValueError:
-        logger.warning(
-            f"Invalid MAX_RECURSION_LIMIT value: {raw_value!r}, using default {DEFAULT_RECURSION_LIMIT}"
-        )
-        return DEFAULT_RECURSION_LIMIT
-    return max(MIN_RECURSION_LIMIT, min(value, MAX_RECURSION_LIMIT))
-
-
-# --- Queue for logging ---
-log_queue = Queue()
-
-
-class QueueHandler(logging.Handler):
-    def emit(self, record):
-        log_queue.put(self.format(record))
-
-
-# Add the handler to the root logger
-root_logger = logging.getLogger()
-root_logger.addHandler(QueueHandler())
+    return max(1, config.MAX_RECURSION_LIMIT)
 
 
 app = FastAPI(
@@ -98,8 +70,6 @@ app.mount("/static", StaticFiles(directory=static_dir), name="static")
 async def root():
     return FileResponse(os.path.join(template_dir, "index.html"))
 
-
-from collections import OrderedDict
 
 # In-memory storage for research history (in production, this would be a database)
 MAX_HISTORY_ENTRIES = 100  # Maximum number of research history entries to keep
@@ -145,21 +115,11 @@ async def health_check():
 @app.post("/research")
 @limiter.limit("5/minute")
 async def research(request: Request, research_request: ResearchRequest):
-    # Check if CEREBRAS_API_KEY is set
-    api_key = os.getenv("CEREBRAS_API_KEY")
-    if not api_key:
-        logger.error("CEREBRAS_API_KEY environment variable is not set.")
+    if not configured_llm_backends():
+        logger.error("No supported LLM backend is configured")
         raise HTTPException(
             status_code=500,
-            detail="CEREBRAS_API_KEY environment variable is not set. Please configure your Cerebras API key.",
-        )
-    
-    # Validate API key format
-    if not api_key.startswith("csb_"):
-        logger.error("CEREBRAS_API_KEY has invalid format.")
-        raise HTTPException(
-            status_code=500,
-            detail="Invalid CEREBRAS_API_KEY format.",
+            detail="Configure KILO_API_KEY or GOOGLE_API_KEY before starting research.",
         )
 
     research_id = str(uuid.uuid4())
@@ -178,55 +138,123 @@ async def research(request: Request, research_request: ResearchRequest):
         handler = RequestHandler()
         root_logger.addHandler(handler)
 
+        num_articles_seen = 0
+        num_papers_seen = 0
+
         def run_research():
+            nonlocal num_articles_seen, num_papers_seen
             try:
                 logger.info(f"Starting research for topic: {research_request.topic}")
                 agent = create_agent()
 
+                research_config = get_research_config("normal", 5, 0.1)
                 initial_state = {
                     "topic": research_request.topic,
+                    **research_config,
                 }
 
-                # Get validated recursion limit from environment
                 recursion_limit = get_recursion_limit()
 
-                # Run the agent to get the final result
-                final_result = agent.invoke(
-                    initial_state, config={"recursion_limit": recursion_limit}
-                )
+                # Stream graph execution for real-time events.
+                # "updates" drives the live event feed; "values" snapshots let us
+                # persist the accumulated final state — the last update delta only
+                # contains keys its node returned, not the full state.
+                final_state = None
+                for mode, event in agent.stream(
+                    initial_state,
+                    config={"recursion_limit": recursion_limit},
+                    stream_mode=["updates", "values"],
+                ):
+                    if mode == "values":
+                        final_state = event
+                        continue
+                    for node_name, output in event.items():
+                        # Detect new web articles found
+                        articles = output.get("articles", {})
+                        if articles and isinstance(articles, dict):
+                            new_articles = []
+                            for url, data in articles.items():
+                                title = ""
+                                if isinstance(data, dict):
+                                    title = data.get("title", "") or data.get("content", "")[:80]
+                                new_articles.append({
+                                    "url": url,
+                                    "title": title[:120],
+                                    "source": url.split("/")[2] if "//" in url else url,
+                                })
+                            if new_articles and len(new_articles) > num_articles_seen:
+                                batch = new_articles[num_articles_seen:]
+                                num_articles_seen = len(new_articles)
+                                log_queue.put_nowait(
+                                    f"event: articles\ndata: {json.dumps(batch)}\n\n"
+                                )
 
-                # Store research in history
+                        # Detect new academic papers found
+                        papers = output.get("academic_papers", [])
+                        if papers and len(papers) > num_papers_seen:
+                            batch = papers[num_papers_seen:]
+                            num_papers_seen = len(papers)
+                            for p in batch:
+                                log_queue.put_nowait(
+                                    f"event: paper\ndata: {json.dumps({
+                                        'id': p.get('id', ''),
+                                        'title': p.get('title', '')[:120],
+                                        'authors': p.get('authors', [])[:3],
+                                        'source': p.get('source', 'arxiv'),
+                                        'year': str(p.get('published', ''))[:4] if p.get('published') else '',
+                                    })}\n\n"
+                                )
+
+                        # Detect newly extracted/analyzed papers
+                        analyses = output.get("paper_analyses", {})
+                        if analyses and isinstance(analyses, dict):
+                            for pid, analysis in analyses.items():
+                                log_queue.put_nowait(
+                                    f"event: pdf_extracted\ndata: {json.dumps({
+                                        'id': pid,
+                                        'title': analysis.get('title', '')[:120],
+                                        'authors': analysis.get('authors', [])[:3],
+                                        'methodology': analysis.get('methodology', ''),
+                                        'pages': analysis.get('pages', 0),
+                                        'chunks': analysis.get('chunks_count', 0),
+                                    })}\n\n"
+                                )
+
+                # A missing report means the graph failed. Rerunning the graph here
+                # would duplicate searches, provider calls, and side effects.
+                if not final_state or not final_state.get("report"):
+                    raise RuntimeError("Research graph ended without a report")
+
+                # Store research in history. Fields must come from the full final
+                # state; nodes like verify_citations return narrow deltas that
+                # would silently default every other field to empty.
                 research_data = {
                     "topic": research_request.topic,
-                    "report": final_result["report"],
+                    "report": final_state["report"],
                     "timestamp": datetime.now().isoformat(),
-                    "progress_updates": final_result.get("progress_updates", []),
-                    "research_history": final_result.get("research_history", []),
-                    "source_credibility": final_result.get("source_credibility", {}),
-                    "complexity_score": final_result.get("complexity_score", 0),
-                    "research_depth": final_result.get("research_depth", "normal"),
+                    "research_history": final_state.get("research_history", []),
+                    "source_credibility": final_state.get("source_credibility", {}),
+                    "research_depth": final_state.get("research_depth", "normal"),
                 }
                 add_history_entry(research_id, research_data)
 
-                logger.info(f"Research completed for topic: {request.topic}")
-                # --- Send the final report ---
-                report_data = {"report": final_result["report"]}
+                logger.info(f"Research completed for topic: {research_request.topic}")
+                report_data = {"report": research_data["report"]}
+
                 log_queue.put_nowait(
                     f"event: report\ndata: {json.dumps(report_data)}\n\n"
                 )
 
             except Exception as e:
                 logger.error(
-                    f"Error processing research for topic {request.topic}: {str(e)}"
+                    f"Error processing research for topic {research_request.topic}: {str(e)}"
                 )
                 error_data = {"error": str(e)}
                 log_queue.put_nowait(
                     f"event: error\ndata: {json.dumps(error_data)}\n\n"
                 )
             finally:
-                # --- Signal the end of the stream ---
                 log_queue.put_nowait(None)
-                # --- Remove the handler ---
                 root_logger.removeHandler(handler)
 
         # --- Run the research in a background thread ---
@@ -234,7 +262,11 @@ async def research(request: Request, research_request: ResearchRequest):
 
         # --- Stream the logs ---
         while True:
-            log_message = await log_queue.get()
+            try:
+                log_message = await asyncio.wait_for(log_queue.get(), timeout=10)
+            except asyncio.TimeoutError:
+                yield "event: heartbeat\ndata: {}\n\n"
+                continue
             if log_message is None:
                 break
             if "event:" in log_message:
@@ -269,7 +301,6 @@ async def get_research_history():
                 "id": research_id,
                 "topic": data["topic"],
                 "timestamp": data["timestamp"],
-                "complexity_score": data.get("complexity_score", 0),
                 "research_depth": data.get("research_depth", "normal"),
             }
             for research_id, data in research_history.items()
@@ -320,6 +351,7 @@ async def export_research(research_id: str, format: str = "markdown"):
             "img",
             "blockquote",
             "cite",
+            "div",
             "table",
             "thead",
             "tbody",
@@ -328,15 +360,19 @@ async def export_research(research_id: str, format: str = "markdown"):
             "td",
         ]
 
+        # class on <code> carries the figure language (language-mermaid, ...)
+        # that the client-side renderers key on.
         allowed_attributes = {
-            "a": ["href", "title"],
+            "a": ["href", "title", "id"],
+            "code": ["class"],
+            "div": ["id", "class"],
             "img": ["src", "alt", "title", "width", "height"],
             "th": ["align"],
             "td": ["align"],
         }
 
-        # Convert markdown to HTML and sanitize
-        raw_html = markdown.markdown(research_data["report"])
+        # fenced_code: mermaid figures ship as ``` blocks in the markdown
+        raw_html = markdown.markdown(research_data["report"], extensions=["fenced_code"])
         sanitized_html = bleach.clean(
             raw_html, tags=allowed_tags, attributes=allowed_attributes, strip=True
         )
@@ -345,7 +381,7 @@ async def export_research(research_id: str, format: str = "markdown"):
         <!DOCTYPE html>
         <html>
         <head>
-            <title>Research Report: {research_data["topic"]}</title>
+            <title>Research Report: {escape(str(research_data["topic"]))}</title>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
@@ -355,11 +391,64 @@ async def export_research(research_id: str, format: str = "markdown"):
                 code {{ font-family: 'Courier New', Courier, monospace; }}
                 a {{ color: #007bff; text-decoration: none; }}
                 a:hover {{ text-decoration: underline; }}
+                .cited-evidence {{ margin: 14px 0; }}
+                .cited-evidence:target {{ outline: 2px solid #007bff; border-radius: 6px; }}
+                .cited-evidence blockquote {{ margin: 4px 0 0; padding: 6px 12px; border-left: 3px solid #ccc; color: #444; }}
                 ul, ol {{ padding-left: 20px; }}
             </style>
+            <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+            <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+            <script src="https://unpkg.com/smiles-drawer@2.0.3/dist/smiles-drawer.min.js"></script>
+            <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+            <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+            <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
         </head>
         <body>
             {sanitized_html}
+            <script>
+                (function() {{
+                    if (window.mermaid) {{
+                        mermaid.initialize({{ startOnLoad: false, securityLevel: "strict" }});
+                        mermaid.run({{ querySelector: "code.language-mermaid" }});
+                    }}
+                    if (window.Chart) {{
+                        document.querySelectorAll("code.language-chart").forEach(function(el) {{
+                            try {{
+                                var spec = JSON.parse(el.textContent);
+                                var canvas = document.createElement("canvas");
+                                el.replaceWith(canvas);
+                                new Chart(canvas, {{
+                                    type: "bar",
+                                    data: {{
+                                        labels: spec.labels,
+                                        datasets: spec.series.map(function(s) {{
+                                            return {{ label: s.name, data: s.data }};
+                                        }}),
+                                    }},
+                                }});
+                            }} catch (e) {{ console.warn("Chart rendering failed:", e); }}
+                        }});
+                    }}
+                    if (window.SmilesDrawer) {{
+                        var drawer = new SmilesDrawer.SmiDrawer();
+                        document.querySelectorAll("code.language-smiles").forEach(function(el) {{
+                            var div = document.createElement("div");
+                            div.className = "smiles";
+                            div.dataset.smiles = el.textContent;
+                            el.replaceWith(div);
+                            drawer.draw(div.dataset.smiles, div);
+                        }});
+                    }}
+                    if (window.renderMathInElement) {{
+                        renderMathInElement(document.body, {{
+                            delimiters: [
+                                {{ left: "$$", right: "$$", display: true }},
+                                {{ left: "$", right: "$", display: false }},
+                            ],
+                        }});
+                    }}
+                }})();
+            </script>
         </body>
         </html>
         """

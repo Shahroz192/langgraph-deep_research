@@ -1,7 +1,7 @@
 import pytest
 import time
 from unittest.mock import Mock, patch
-from src.langgraph_deep_research.tools import (
+from langgraph_deep_research.tools import (
     calculate_keyword_relevance_score,
     assess_source_credibility,
     CircuitBreaker,
@@ -9,6 +9,8 @@ from src.langgraph_deep_research.tools import (
     CircuitBreakerOpen,
     search,
     scrape,
+    is_relevant_search_result,
+    academic_relevance_score,
 )
 
 
@@ -32,6 +34,39 @@ def test_assess_source_credibility_blog():
     url = "https://example.blogspot.com/post"
     score = assess_source_credibility(url)
     pytest.approx(score <= 0.5)
+
+
+def test_irrelevant_dating_site_is_rejected_for_technical_research():
+    result = {
+        "url": "https://random.example/landing",
+        "title": "Mamba dating app",
+        "content": "Meet people and chat online",
+    }
+    assert not is_relevant_search_result(result, "transformer architecture LLM improvements")
+
+
+def test_relevance_filter_does_not_depend_on_a_domain_denylist():
+    result = {
+        "url": "https://www.mamba.ru/en",
+        "title": "Transformer architecture improvements for LLMs",
+        "content": "A technical discussion of transformer architecture and LLM efficiency.",
+    }
+    assert is_relevant_search_result(result, "transformer architecture LLM improvements")
+
+
+def test_academic_relevance_requires_multiple_topic_terms_in_broad_titles():
+    topic = "transformer architecture improvements for large language models"
+    assert academic_relevance_score(
+        {"title": "Transformer architecture improvements", "summary": "LLM efficiency"},
+        topic,
+    ) > 0
+    assert academic_relevance_score(
+        {
+            "title": "A two-stage local LLM pipeline for CRF filling",
+            "summary": "An application of language models to structured data.",
+        },
+        topic,
+    ) == 0
 
 
 def test_circuit_breaker_initial_state():
@@ -109,7 +144,7 @@ def test_circuit_breaker_half_open_transition():
     assert cb.state == CircuitState.OPEN  # Failed again, so back to OPEN
 
 
-@patch("src.langgraph_deep_research.tools.DDGS")
+@patch("langgraph_deep_research.tools.DDGS")
 def test_search_circuit_breaker_open(mock_ddgs):
     """Test that search function handles circuit breaker open state."""
     # Configure mock to raise CircuitBreakerOpen
@@ -120,11 +155,11 @@ def test_search_circuit_breaker_open(mock_ddgs):
     # Call search function
     results = search.invoke("test query")
 
-    # Should return empty list when circuit breaker is open
-    assert results == []
+    # Circuit-breaker open degrades to a generic user-facing error result
+    assert results == [{"url": "", "content": "Search failed after multiple attempts. Please try again later."}]
 
 
-@patch("src.langgraph_deep_research.tools.requests.get")
+@patch("langgraph_deep_research.tools.requests.get")
 def test_scrape_circuit_breaker_open(mock_get):
     """Test that scrape function handles circuit breaker open state."""
     # Configure mock to raise CircuitBreakerOpen
@@ -139,17 +174,18 @@ def test_scrape_circuit_breaker_open(mock_get):
 
 def test_filter_and_score_content_preserves_fields():
     """Test that filter_and_score_content preserves all original fields from scraped content."""
-    from src.langgraph_deep_research.tools import filter_and_score_content
+    from langgraph_deep_research.tools import filter_and_score_content
 
-    # Mock articles with full metadata
+    # Mock articles with full metadata; content long enough to clear the
+    # relevance length factor (min(len/1000, 1)) at the default min_score.
     articles = {
         "https://example.com/article1": {
-            "content": "This is content about machine learning",
+            "content": "This is content about machine learning. " * 40,
             "title": "Machine Learning Basics",
             "publication_date": "2023-01-15",
         },
         "https://example.com/article2": {
-            "content": "This is content about artificial intelligence",
+            "content": "This is content about artificial intelligence. " * 40,
             "title": "AI Revolution",
             "publication_date": "2023-02-20",
         },
@@ -167,7 +203,6 @@ def test_filter_and_score_content_preserves_fields():
     assert "combined_score" in result["https://example.com/article1"]
 
     # Verify that the content field is preserved
-    assert (
-        result["https://example.com/article1"]["content"]
-        == "This is content about machine learning"
+    assert result["https://example.com/article1"]["content"] == (
+        "This is content about machine learning. " * 40
     )

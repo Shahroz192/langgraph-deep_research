@@ -1,13 +1,13 @@
 [project]
 name = "langgraph-deep-research"
-version = "0.1.0"
-description = "A deep research agent using LangGraph"
+version = "0.2.0"
+description = "A deep research agent using LangGraph — academic deep research with claim-level citation grounding"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "langchain>=0.3.27",
     "langgraph>=0.6.3",
-    "langchain-cerebras>=0.1.0",
+    "langchain-openai>=0.3.0",
     "bs4>=0.0.2",
     "fastapi>=0.116.1",
     "python-dotenv>=1.1.1",
@@ -16,14 +16,25 @@ dependencies = [
     "uvicorn[standard]>=0.24.0",
     "pydantic>=2.0.0",
     "python-multipart>=0.0.6",
-    "sentence-transformers==3.0.1",
-    "scikit-learn>=1.5.0",
-    "numpy>=1.24.0",
     "markdown>=3.4.1",
-    "structlog>=24.1.0",
     "bleach>=6.0.0",
+    "slowapi>=0.1.9",
+    "langchain-text-splitters>=0.3.9",
+    # Academic sources
+    "arxiv>=2.3.1",
+    "PyPDF2>=3.0.1",
+    "httpx>=0.28.0",
+    # Gemini analysis
+    "langchain-google-genai>=4.0.0",
+    "google-generativeai>=0.8.0",
 ]
 
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
+]
 
 [project.scripts]
 deep-research = "langgraph_deep_research.main:main"

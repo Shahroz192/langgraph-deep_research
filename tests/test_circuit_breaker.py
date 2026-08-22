@@ -1,6 +1,6 @@
 import threading
 import time
-from src.langgraph_deep_research.tools import CircuitBreaker
+from langgraph_deep_research.tools import CircuitBreaker
 
 
 def test_function():
