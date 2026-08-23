@@ -119,7 +119,7 @@ def plan_research(state: ResearchState) -> ResearchState:
 Each subquestion must be answerable by searching and reading sources. For each, write a specific web search query (a sub-question or named-entity query, not a generic short phrase). If the topic names a time range or asks about recent developments, include recency terms in relevant queries.
 
 Also decide:
-- "depth": "shallow" for simple topics ({SUBQUESTION_COUNTS['shallow']} subquestions), "normal" for moderately complex ones ({SUBQUESTION_COUNTS['normal']}), "deep" for highly technical or broad ones ({SUBQUESTION_COUNTS['deep']}).
+- "depth": "shallow" for simple topics ({SUBQUESTION_COUNTS["shallow"]} subquestions), "normal" for moderately complex ones ({SUBQUESTION_COUNTS["normal"]}), "deep" for highly technical or broad ones ({SUBQUESTION_COUNTS["deep"]}).
 - "use_academic_sources": true if arXiv/Semantic Scholar would help (scientific, technical, or research-oriented topics), false otherwise.
 
 Return ONLY a JSON object:
@@ -134,7 +134,9 @@ Return ONLY a JSON object:
         if isinstance(raw, list):
             raw = "".join(p.get("text", "") for p in raw if isinstance(p, dict))
         plan = _parse_json_block(raw)
-        research_depth = plan.get("depth") if plan.get("depth") in SUBQUESTION_COUNTS else "normal"
+        research_depth = (
+            plan.get("depth") if plan.get("depth") in SUBQUESTION_COUNTS else "normal"
+        )
         use_academic = bool(plan.get("use_academic_sources"))
         for sq in plan.get("subquestions", []):
             question = (sq.get("question") or "").strip()
@@ -148,9 +150,7 @@ Return ONLY a JSON object:
 
     if not subquestions:
         # Deterministic fallback keeps the pipeline alive without an LLM.
-        subquestions = [
-            {"question": topic, "query": topic, "status": "open"}
-        ]
+        subquestions = [{"question": topic, "query": topic, "status": "open"}]
 
     limit = SUBQUESTION_COUNTS.get(research_depth, 5)
     subquestions = subquestions[:limit]
@@ -162,7 +162,10 @@ Return ONLY a JSON object:
 
     logger.info(
         "Planned %d subquestions (depth=%s, academic=%s); first batch: %s",
-        len(subquestions), research_depth, use_academic, queries,
+        len(subquestions),
+        research_depth,
+        use_academic,
+        queries,
     )
     return {
         "subquestions": subquestions,
@@ -184,7 +187,8 @@ def search_information(state: ResearchState) -> ResearchState:
         results = []
 
     accepted_results = [
-        result for result in results
+        result
+        for result in results
         if is_relevant_search_result(result, state.get("topic", ""))
     ]
     logger.info(
@@ -272,9 +276,7 @@ def scrape_articles(state: ResearchState) -> ResearchState:
     }
 
 
-def _triage_articles_with_llm(
-    articles: Dict[str, Dict], topic: str
-) -> Dict[str, Dict]:
+def _triage_articles_with_llm(articles: Dict[str, Dict], topic: str) -> Dict[str, Dict]:
     """Rerank keyword-scored articles with one batched LLM relevance call.
 
     Keyword overlap rewards pages that merely mention topic words; on failure
@@ -355,8 +357,12 @@ def filter_and_score_articles(state: ResearchState) -> ResearchState:
         original_data = articles.get(url, {})
         filtered_content_with_metadata[url] = {
             "content": data["content"],
-            "title": original_data.get("title", "") if isinstance(original_data, dict) else "",
-            "publication_date": original_data.get("publication_date") if isinstance(original_data, dict) else None,
+            "title": original_data.get("title", "")
+            if isinstance(original_data, dict)
+            else "",
+            "publication_date": original_data.get("publication_date")
+            if isinstance(original_data, dict)
+            else None,
             "relevance_score": data["relevance_score"],
             "credibility_score": source_credibility.get(url, 0.5),
             "combined_score": data.get("combined_score", data["relevance_score"]),
@@ -406,9 +412,7 @@ def _rank_articles_for_analysis(articles: Dict[str, Any]) -> List[tuple]:
     by_score = sorted(
         articles.items(),
         key=lambda item: (
-            item[1].get("combined_score", 0.0)
-            if isinstance(item[1], dict)
-            else 0.0
+            item[1].get("combined_score", 0.0) if isinstance(item[1], dict) else 0.0
         ),
         reverse=True,
     )
@@ -417,7 +421,8 @@ def _rank_articles_for_analysis(articles: Dict[str, Any]) -> List[tuple]:
         default=1,
     )
     newest = [
-        (url, a) for url, a in by_score
+        (url, a)
+        for url, a in by_score
         if isinstance(a, dict) and a.get("round", 1) == current_round
     ]
 
@@ -425,9 +430,7 @@ def _rank_articles_for_analysis(articles: Dict[str, Any]) -> List[tuple]:
     picked = _select_by_hostname(newest, MAX_ANALYSIS_SOURCES // 2, host_counts)
     chosen = {url for url, _ in picked}
     rest = [(url, a) for url, a in by_score if url not in chosen]
-    picked += _select_by_hostname(
-        rest, MAX_ANALYSIS_SOURCES - len(picked), host_counts
-    )
+    picked += _select_by_hostname(rest, MAX_ANALYSIS_SOURCES - len(picked), host_counts)
     return picked
 
 
@@ -453,7 +456,8 @@ def analyze_findings(state: ResearchState) -> ResearchState:
     all_content_str = "\n\n".join(all_content)
 
     open_questions = [
-        sq["question"] for sq in state.get("subquestions", [])
+        sq["question"]
+        for sq in state.get("subquestions", [])
         if sq["status"] != "covered"
     ]
     outline_str = "\n".join(f"- {q}" for q in open_questions) or "- (none)"
@@ -485,7 +489,9 @@ Return ONLY a JSON object:
             if isinstance(raw, list):
                 raw = "".join(p.get("text", "") for p in raw if isinstance(p, dict))
             candidate = _parse_json_block(raw)
-            if isinstance(candidate, dict) and isinstance(candidate.get("claims"), list):
+            if isinstance(candidate, dict) and isinstance(
+                candidate.get("claims"), list
+            ):
                 parsed = candidate
                 break
         except Exception as e:
@@ -517,17 +523,20 @@ Return ONLY a JSON object:
             text = (c.get("text") or "").strip()
             sources = _resolve_sources(c.get("source_urls"))
             if text and sources:
-                claims.append({
-                    "text": text,
-                    "source_urls": sources,
-                    "subquestion": (c.get("subquestion") or "").strip(),
-                })
+                claims.append(
+                    {
+                        "text": text,
+                        "source_urls": sources,
+                        "subquestion": (c.get("subquestion") or "").strip(),
+                    }
+                )
             elif text:
                 dropped += 1
         if dropped:
             logger.warning(
                 "%d/%d parsed claims had no resolvable source URL",
-                dropped, dropped + len(claims),
+                dropped,
+                dropped + len(claims),
             )
         covered_raw = {
             q.strip() for q in (parsed.get("covered") or []) if isinstance(q, str)
@@ -556,7 +565,9 @@ Return ONLY a JSON object:
     covered_norm = {_norm(q) for q in covered_raw}
     subquestions = []
     for sq in state.get("subquestions", []):
-        has_claims = any(_norm(c["subquestion"]) == _norm(sq["question"]) for c in claims)
+        has_claims = any(
+            _norm(c["subquestion"]) == _norm(sq["question"]) for c in claims
+        )
         if _norm(sq["question"]) in covered_norm or has_claims:
             sq = {**sq, "status": "covered"}
         subquestions.append(sq)
@@ -564,7 +575,9 @@ Return ONLY a JSON object:
     uncovered = [sq["question"] for sq in subquestions if sq["status"] == "open"]
     logger.info(
         "Extracted %d claims; %d/%d subquestions covered",
-        len(claims), len(subquestions) - len(uncovered), len(subquestions),
+        len(claims),
+        len(subquestions) - len(uncovered),
+        len(subquestions),
     )
     return {
         "claims": state.get("claims", []) + claims,
@@ -677,7 +690,13 @@ def verify_citations_node(state: ResearchState) -> ResearchState:
 
     if not report:
         logger.warning("No report to verify")
-        return {"citation_verification": {"total_claims": 0, "verified_claims": 0, "report_section": ""}}
+        return {
+            "citation_verification": {
+                "total_claims": 0,
+                "verified_claims": 0,
+                "report_section": "",
+            }
+        }
 
     verifier = ReportVerifier()
     verification = verifier.verify_report(report, paper_ids)
@@ -716,7 +735,8 @@ def search_academic_sources(state: ResearchState) -> ResearchState:
     try:
         papers = academic_search_parallel(queries)
         papers = [
-            paper for paper in papers
+            paper
+            for paper in papers
             if academic_relevance_score(paper, state["topic"]) > 0
         ]
         papers = sorted(
@@ -733,7 +753,8 @@ def search_academic_sources(state: ResearchState) -> ResearchState:
         previous = state.get("academic_papers", [])
         seen_ids = {p.get("id") or p.get("arxiv_id") for p in previous}
         combined = previous + [
-            paper for paper in papers
+            paper
+            for paper in papers
             if (paper.get("id") or paper.get("arxiv_id")) not in seen_ids
         ]
         combined = sorted(
@@ -779,14 +800,14 @@ def extract_paper_content(state: ResearchState) -> ResearchState:
                 download_id = pid
 
             pdf_result = (
-                download_paper_pdf.invoke(
-                    {"paper_id": download_id, "source": "arxiv"}
-                )
+                download_paper_pdf.invoke({"paper_id": download_id, "source": "arxiv"})
                 if download_id
                 else None
             )
             if not pdf_result or pdf_result.get("status") != "success":
-                logger.warning(f"No supported PDF available for {pid}, using abstract only")
+                logger.warning(
+                    f"No supported PDF available for {pid}, using abstract only"
+                )
                 pdf_text = paper.get("summary", "")
                 pages = 0
             else:
@@ -820,7 +841,12 @@ def extract_paper_content(state: ResearchState) -> ResearchState:
             try:
                 parsed = _parse_json_block(response.content)
             except json.JSONDecodeError:
-                parsed = {"methodology": "unknown", "key_results": [], "contributions": [], "limitations": []}
+                parsed = {
+                    "methodology": "unknown",
+                    "key_results": [],
+                    "contributions": [],
+                    "limitations": [],
+                }
 
             analyses[pid] = {
                 "title": paper.get("title", ""),
@@ -923,15 +949,28 @@ def generate_report_draft(state: ResearchState) -> ResearchState:
         findings_blocks.append("\n".join(lines))
     findings_section = "\n\n".join(findings_blocks) or "No findings available."
 
-    sources_section = "\n".join(
-        f"- URL: {url}" + (f" | Title: {a.get('title', '')}" if isinstance(a, dict) and a.get('title') else "")
-        + (f" | Credibility: {source_credibility.get(url, 'N/A')}" if source_credibility.get(url) else "")
-        for url, a in articles.items()
-    ) if articles else "No sources available."
+    sources_section = (
+        "\n".join(
+            f"- URL: {url}"
+            + (
+                f" | Title: {a.get('title', '')}"
+                if isinstance(a, dict) and a.get("title")
+                else ""
+            )
+            + (
+                f" | Credibility: {source_credibility.get(url, 'N/A')}"
+                if source_credibility.get(url)
+                else ""
+            )
+            for url, a in articles.items()
+        )
+        if articles
+        else "No sources available."
+    )
 
-    outline_section = "\n".join(
-        f"- {sq['question']}" for sq in subquestions
-    ) or "- (none)"
+    outline_section = (
+        "\n".join(f"- {sq['question']}" for sq in subquestions) or "- (none)"
+    )
 
     prompt = f"""Create a comprehensive research report on the topic: {topic}
 
@@ -988,9 +1027,10 @@ def critique_report_node(state: ResearchState) -> ResearchState:
     if not draft:
         return {"report": draft}
 
-    outline_section = "\n".join(
-        f"- {sq['question']}" for sq in state.get("subquestions", [])
-    ) or "- (none)"
+    outline_section = (
+        "\n".join(f"- {sq['question']}" for sq in state.get("subquestions", []))
+        or "- (none)"
+    )
 
     prompt = f"""Review this research report draft against its research outline.
 
@@ -1036,8 +1076,7 @@ def generate_figures_node(state: ResearchState) -> ResearchState:
 
     topic = state.get("topic", "")
     claims_text = "\n".join(
-        f"- [{c.get('subquestion') or 'general'}] {c['text']}"
-        for c in claims[:40]
+        f"- [{c.get('subquestion') or 'general'}] {c['text']}" for c in claims[:40]
     )
 
     prompt = f"""Decide whether the research report on "{topic}" benefits from illustrations, like diagrams accompanying a science textbook chapter. Only create a figure when it genuinely aids comprehension — a report about opinions, advice, product comparisons, or subjective topics needs NO figures, and returning [] is a valid, correct answer.

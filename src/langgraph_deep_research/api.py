@@ -17,11 +17,13 @@ from slowapi.errors import RateLimitExceeded
 import uuid
 import markdown
 import bleach
+import requests
 from collections import OrderedDict
 
 from langgraph_deep_research.graph import create_agent, get_research_config
 from langgraph_deep_research.config import config
 from langgraph_deep_research.llm_config import configured_llm_backends, GEMINI_MODEL
+from langgraph_deep_research.tools import scrape, is_safe_url
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +99,12 @@ def clear_history():
 
 
 class ResearchRequest(BaseModel):
-    topic: str = Field(..., min_length=1, max_length=500, description="The research topic to investigate")
+    topic: str = Field(
+        ...,
+        min_length=1,
+        max_length=500,
+        description="The research topic to investigate",
+    )
 
 
 @app.get("/health")
@@ -177,12 +184,19 @@ async def research(request: Request, research_request: ResearchRequest):
                             for url, data in articles.items():
                                 title = ""
                                 if isinstance(data, dict):
-                                    title = data.get("title", "") or data.get("content", "")[:80]
-                                new_articles.append({
-                                    "url": url,
-                                    "title": title[:120],
-                                    "source": url.split("/")[2] if "//" in url else url,
-                                })
+                                    title = (
+                                        data.get("title", "")
+                                        or data.get("content", "")[:80]
+                                    )
+                                new_articles.append(
+                                    {
+                                        "url": url,
+                                        "title": title[:120],
+                                        "source": url.split("/")[2]
+                                        if "//" in url
+                                        else url,
+                                    }
+                                )
                             if new_articles and len(new_articles) > num_articles_seen:
                                 batch = new_articles[num_articles_seen:]
                                 num_articles_seen = len(new_articles)
@@ -196,27 +210,48 @@ async def research(request: Request, research_request: ResearchRequest):
                             num_papers_seen = len(papers)
                             for p in batch:
                                 log_queue.put_nowait(
-                                    f"event: paper\ndata: {json.dumps({
-                                        'id': p.get('id', ''),
-                                        'title': p.get('title', '')[:120],
-                                        'authors': p.get('authors', [])[:3],
-                                        'source': p.get('source', 'arxiv'),
-                                        'year': str(p.get('published', ''))[:4] if p.get('published') else '',
-                                    })}\n\n"
+                                    f"event: paper\ndata: {
+                                        json.dumps(
+                                            {
+                                                'id': p.get('id', ''),
+                                                'title': p.get('title', '')[:120],
+                                                'authors': p.get('authors', [])[:3],
+                                                'source': p.get('source', 'arxiv'),
+                                                'year': str(p.get('published', ''))[:4]
+                                                if p.get('published')
+                                                else '',
+                                                'url': p.get('pdf_url') or '',
+                                                'summary': p.get('summary', ''),
+                                            }
+                                        )
+                                    }\n\n"
                                 )
 
                         analyses = output.get("paper_analyses", {})
                         if analyses and isinstance(analyses, dict):
                             for pid, analysis in analyses.items():
                                 log_queue.put_nowait(
-                                    f"event: pdf_extracted\ndata: {json.dumps({
-                                        'id': pid,
-                                        'title': analysis.get('title', '')[:120],
-                                        'authors': analysis.get('authors', [])[:3],
-                                        'methodology': analysis.get('methodology', ''),
-                                        'pages': analysis.get('pages', 0),
-                                        'chunks': analysis.get('chunks_count', 0),
-                                    })}\n\n"
+                                    f"event: pdf_extracted\ndata: {
+                                        json.dumps(
+                                            {
+                                                'id': pid,
+                                                'title': analysis.get('title', '')[
+                                                    :120
+                                                ],
+                                                'authors': analysis.get('authors', [])[
+                                                    :3
+                                                ],
+                                                'methodology': analysis.get(
+                                                    'methodology', ''
+                                                ),
+                                                'pages': analysis.get('pages', 0),
+                                                'chunks': analysis.get(
+                                                    'chunks_count', 0
+                                                ),
+                                                'url': analysis.get('url') or '',
+                                            }
+                                        )
+                                    }\n\n"
                                 )
 
                 # A missing report means the graph failed. Rerunning the graph here
@@ -279,13 +314,82 @@ async def research(request: Request, research_request: ResearchRequest):
 @app.get("/research/{research_id}")
 async def get_research(research_id: str):
     """Get a previous research result by ID."""
-    if not re.match(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', research_id):
+    if not re.match(
+        r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", research_id
+    ):
         raise HTTPException(status_code=400, detail="Invalid research ID format")
-    
+
     research_data = get_history(research_id)
     if research_data is None:
         raise HTTPException(status_code=404, detail="Research not found")
     return research_data
+
+
+@app.get("/preview")
+@limiter.limit("30/minute")
+def preview(request: Request, url: str):
+    """Frame-friendly proxy so the reader pane shows the live page, not
+    extracted text: frame-blocking headers are dropped (we re-serve the HTML)
+    and a <base> tag keeps relative resources pointing at the source."""
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="Unsupported URL scheme")
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
+    }
+    try:
+        resp = requests.get(
+            url,
+            timeout=config.SCRAPE_TIMEOUT,
+            headers=headers,
+            allow_redirects=True,
+        )
+        resp.raise_for_status()
+    except requests.RequestException as e:
+        logger.warning(f"Preview fetch failed for {url}: {e}")
+        raise HTTPException(status_code=502, detail="Could not fetch this URL")
+
+    # Redirects can leave the allowlist; re-check the final destination.
+    if not is_safe_url(str(resp.url)):
+        raise HTTPException(status_code=403, detail="Redirected to an unsafe URL")
+
+    content_type = resp.headers.get("content-type", "")
+    if "text/html" not in content_type and not content_type.startswith("application/xhtml"):
+        return Response(
+            content=(
+                "<!DOCTYPE html><html><body style='font-family:sans-serif;"
+                "padding:24px'>This source is not an HTML page. Use "
+                "&#8220;Open original&#8221; to view it.</body></html>"
+            ),
+            media_type="text/html",
+        )
+
+    base_tag = f'<base href="{escape(str(resp.url), quote=True)}">'
+    page = resp.text
+    head_match = re.search(r"<head[^>]*>", page, re.IGNORECASE)
+    if head_match:
+        page = page[: head_match.end()] + base_tag + page[head_match.end() :]
+    else:
+        page = base_tag + page
+
+    return Response(content=page, media_type="text/html")
+
+
+@app.get("/source-content")
+@limiter.limit("30/minute")
+def source_content(request: Request, url: str):
+    """Readable text for the sidebar reader pane; reuses the scrape tooling."""
+    if not (url.startswith("http://") or url.startswith("https://")):
+        raise HTTPException(status_code=400, detail="Unsupported URL scheme")
+
+    result = scrape.invoke({"url": url})
+    content = (result or {}).get("content", "")
+    if not content:
+        raise HTTPException(
+            status_code=502, detail="Could not extract readable content from this URL"
+        )
+
+    return {"title": (result or {}).get("title", ""), "content": content[:50000]}
 
 
 @app.get("/research-history")
@@ -306,9 +410,11 @@ async def get_research_history():
 @app.get("/export/{research_id}")
 async def export_research(research_id: str, format: str = "markdown"):
     """Export a research report in the specified format."""
-    if not re.match(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$', research_id):
+    if not re.match(
+        r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", research_id
+    ):
         raise HTTPException(status_code=400, detail="Invalid research ID format")
-    
+
     research_data = get_history(research_id)
     if research_data is None:
         raise HTTPException(status_code=404, detail="Research not found")
@@ -365,7 +471,9 @@ async def export_research(research_id: str, format: str = "markdown"):
         }
 
         # fenced_code keeps mermaid figures as ``` blocks
-        raw_html = markdown.markdown(research_data["report"], extensions=["fenced_code"])
+        raw_html = markdown.markdown(
+            research_data["report"], extensions=["fenced_code"]
+        )
         sanitized_html = bleach.clean(
             raw_html, tags=allowed_tags, attributes=allowed_attributes, strip=True
         )

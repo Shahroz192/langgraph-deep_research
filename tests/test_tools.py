@@ -42,7 +42,9 @@ def test_irrelevant_dating_site_is_rejected_for_technical_research():
         "title": "Mamba dating app",
         "content": "Meet people and chat online",
     }
-    assert not is_relevant_search_result(result, "transformer architecture LLM improvements")
+    assert not is_relevant_search_result(
+        result, "transformer architecture LLM improvements"
+    )
 
 
 def test_relevance_filter_does_not_depend_on_a_domain_denylist():
@@ -51,22 +53,33 @@ def test_relevance_filter_does_not_depend_on_a_domain_denylist():
         "title": "Transformer architecture improvements for LLMs",
         "content": "A technical discussion of transformer architecture and LLM efficiency.",
     }
-    assert is_relevant_search_result(result, "transformer architecture LLM improvements")
+    assert is_relevant_search_result(
+        result, "transformer architecture LLM improvements"
+    )
 
 
 def test_academic_relevance_requires_multiple_topic_terms_in_broad_titles():
     topic = "transformer architecture improvements for large language models"
-    assert academic_relevance_score(
-        {"title": "Transformer architecture improvements", "summary": "LLM efficiency"},
-        topic,
-    ) > 0
-    assert academic_relevance_score(
-        {
-            "title": "A two-stage local LLM pipeline for CRF filling",
-            "summary": "An application of language models to structured data.",
-        },
-        topic,
-    ) == 0
+    assert (
+        academic_relevance_score(
+            {
+                "title": "Transformer architecture improvements",
+                "summary": "LLM efficiency",
+            },
+            topic,
+        )
+        > 0
+    )
+    assert (
+        academic_relevance_score(
+            {
+                "title": "A two-stage local LLM pipeline for CRF filling",
+                "summary": "An application of language models to structured data.",
+            },
+            topic,
+        )
+        == 0
+    )
 
 
 def test_circuit_breaker_initial_state():
@@ -156,7 +169,12 @@ def test_search_circuit_breaker_open(mock_ddgs):
     results = search.invoke("test query")
 
     # Circuit-breaker open degrades to a generic user-facing error result
-    assert results == [{"url": "", "content": "Search failed after multiple attempts. Please try again later."}]
+    assert results == [
+        {
+            "url": "",
+            "content": "Search failed after multiple attempts. Please try again later.",
+        }
+    ]
 
 
 @patch("langgraph_deep_research.tools.requests.get")

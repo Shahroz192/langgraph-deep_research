@@ -69,7 +69,9 @@ def test_rank_chunks_respects_top_k_and_is_stable_without_overlap():
 
 def test_find_best_paper_picks_best_overlap():
     store.upsert_paper({"id": "far", "title": "Weather forecasting", "summary": ""})
-    store.upsert_paper({"id": "near", "title": "Attention mechanisms in transformers", "summary": ""})
+    store.upsert_paper(
+        {"id": "near", "title": "Attention mechanisms in transformers", "summary": ""}
+    )
 
     verifier = ReportVerifier()
     best = verifier._find_best_paper("attention mechanism quality", ["far", "near"])

@@ -56,7 +56,7 @@ def test_attach_evidence_anchors_citations_and_escapes_html():
     evidence = [
         {
             "number": 1,
-            "title": "T<>&\"",
+            "title": 'T<>&"',
             "url": "https://x.test",
             "excerpt": "quote & <script>alert(1)</script>",
         }
@@ -65,7 +65,7 @@ def test_attach_evidence_anchors_citations_and_escapes_html():
     out = attach_evidence_to_report(report, evidence)
 
     assert 'href="#cited-evidence-1"' in out, "in-range citation must anchor"
-    assert "id=\"cited-evidence-1\"" in out, "evidence block must carry the anchor"
+    assert 'id="cited-evidence-1"' in out, "evidence block must carry the anchor"
     assert "[9]" in out and 'href="#cited-evidence-9"' not in out, (
         "out-of-range bracket must stay untouched"
     )
@@ -94,7 +94,14 @@ def test_verification_does_not_call_an_llm_per_chunk():
     store.upsert_paper({"id": "p1", "title": "Transformer architecture"})
     store.add_chunks(
         "p1",
-        [{"chunk_id": f"p1:{i}", "chunk_index": i, "text": "transformer architecture"} for i in range(5)],
+        [
+            {
+                "chunk_id": f"p1:{i}",
+                "chunk_index": i,
+                "text": "transformer architecture",
+            }
+            for i in range(5)
+        ],
     )
 
     verifier = ReportVerifier()
@@ -102,14 +109,17 @@ def test_verification_does_not_call_an_llm_per_chunk():
         f"Transformer architecture claim variant {i} uses attention heads"
         for i in range(138)
     ]
-    with patch.object(
-        ClaimExtractor,
-        "extract_claims",
-        return_value=distinct_claims,
-    ), patch.object(
-        ReportVerifier,
-        "_judge_relation",
-        side_effect=AssertionError("per-chunk LLM verification must not run"),
+    with (
+        patch.object(
+            ClaimExtractor,
+            "extract_claims",
+            return_value=distinct_claims,
+        ),
+        patch.object(
+            ReportVerifier,
+            "_judge_relation",
+            side_effect=AssertionError("per-chunk LLM verification must not run"),
+        ),
     ):
         result = verifier.verify_report("report", ["p1"])
 

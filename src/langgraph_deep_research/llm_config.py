@@ -71,8 +71,7 @@ def _text_content(message: AIMessage) -> str:
         return ""
     if isinstance(content, list):
         return "".join(
-            p.get("text", "") if isinstance(p, dict) else str(p)
-            for p in content
+            p.get("text", "") if isinstance(p, dict) else str(p) for p in content
         )
     return str(content)
 
@@ -98,9 +97,16 @@ def _make_chain(primary, fallback):
 
     def _is_rate_limited(exc: Exception) -> bool:
         response = getattr(exc, "response", None)
-        status = getattr(exc, "status_code", None) or getattr(response, "status_code", None)
+        status = getattr(exc, "status_code", None) or getattr(
+            response, "status_code", None
+        )
         text = str(exc).lower()
-        return status == 429 or "rate limit" in text or "quota" in text or "too many requests" in text
+        return (
+            status == 429
+            or "rate limit" in text
+            or "quota" in text
+            or "too many requests" in text
+        )
 
     def _try_primary(messages):
         nonlocal primary_disabled_until

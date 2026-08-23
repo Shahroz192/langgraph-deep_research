@@ -49,7 +49,9 @@ def main():
         **research_config,
     }
     logger.info("Starting research process")
-    result = agent.invoke(initial_state, config={"recursion_limit": config.MAX_RECURSION_LIMIT})
+    result = agent.invoke(
+        initial_state, config={"recursion_limit": config.MAX_RECURSION_LIMIT}
+    )
     print("\n--- FINAL REPORT ---")
     print(result["report"])
     logger.info("Research process completed")

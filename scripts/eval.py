@@ -6,6 +6,7 @@ Usage:
     python scripts/eval.py --topics 2               # run first 2 topics
     python scripts/eval.py --output results.json    # save to file
 """
+
 import json
 import time
 import argparse
@@ -14,7 +15,9 @@ from pathlib import Path
 
 from langgraph_deep_research.graph import create_agent, get_research_config
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+)
 logger = logging.getLogger(__name__)
 
 TOPICS = [
@@ -35,18 +38,22 @@ def run_eval(topics, output_path=None):
         start = time.time()
 
         try:
-            result = agent.invoke({
-                "topic": topic,
-                **get_research_config("normal", 5, 0.1),
-            })
+            result = agent.invoke(
+                {
+                    "topic": topic,
+                    **get_research_config("normal", 5, 0.1),
+                }
+            )
             elapsed = time.time() - start
         except Exception as e:
             logger.error(f"Failed to evaluate '{topic}': {e}")
-            results.append({
-                "topic": topic,
-                "status": "error",
-                "error": str(e),
-            })
+            results.append(
+                {
+                    "topic": topic,
+                    "status": "error",
+                    "error": str(e),
+                }
+            )
             continue
 
         verification = result.get("citation_verification", {})
@@ -65,10 +72,16 @@ def run_eval(topics, output_path=None):
             "report_preview": report[:500] + "..." if len(report) > 500 else report,
         }
         results.append(entry)
-        logger.info(f"  Done: {entry['accuracy']}% accuracy, {entry['papers_found']} papers")
+        logger.info(
+            f"  Done: {entry['accuracy']}% accuracy, {entry['papers_found']} papers"
+        )
 
-    avg_accuracy = sum(r.get("accuracy", 0) for r in results if r.get("status") == "success")
-    avg_papers = sum(r.get("papers_found", 0) for r in results if r.get("status") == "success")
+    avg_accuracy = sum(
+        r.get("accuracy", 0) for r in results if r.get("status") == "success"
+    )
+    avg_papers = sum(
+        r.get("papers_found", 0) for r in results if r.get("status") == "success"
+    )
     count = sum(1 for r in results if r.get("status") == "success")
 
     summary = {
@@ -92,11 +105,13 @@ def run_eval(topics, output_path=None):
 
 def main():
     parser = argparse.ArgumentParser(description="Run research quality evaluation")
-    parser.add_argument("--topics", type=int, default=None, help="Number of topics to evaluate")
+    parser.add_argument(
+        "--topics", type=int, default=None, help="Number of topics to evaluate"
+    )
     parser.add_argument("--output", type=str, default=None, help="Output file path")
     args = parser.parse_args()
 
-    topics = TOPICS[:args.topics] if args.topics else TOPICS
+    topics = TOPICS[: args.topics] if args.topics else TOPICS
     run_eval(topics, args.output)
 
 

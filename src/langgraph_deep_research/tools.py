@@ -25,6 +25,8 @@ from .paper_store import add_chunks, upsert_paper
 
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
+
+
 class CircuitState(Enum):
     CLOSED = 1
     OPEN = 2
@@ -90,9 +92,35 @@ TIMEOUT = config.TIMEOUT
 
 ALLOWED_URL_SCHEMES = ("http", "https")
 SOURCE_STOPWORDS = {
-    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
-    "has", "have", "how", "in", "is", "it", "of", "on", "or", "that",
-    "the", "their", "this", "to", "was", "were", "what", "when", "with",
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "for",
+    "from",
+    "has",
+    "have",
+    "how",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "that",
+    "the",
+    "their",
+    "this",
+    "to",
+    "was",
+    "were",
+    "what",
+    "when",
+    "with",
 }
 
 
@@ -110,11 +138,7 @@ def is_relevant_search_result(result: dict, topic: str) -> bool:
         return False
     url = result.get("url", "")
     parsed = urlparse(url)
-    if (
-        not url
-        or parsed.scheme not in ALLOWED_URL_SCHEMES
-        or not parsed.hostname
-    ):
+    if not url or parsed.scheme not in ALLOWED_URL_SCHEMES or not parsed.hostname:
         return False
 
     topic_terms = _source_terms(f"{topic} {result.get('query', '')}")
@@ -169,7 +193,9 @@ def is_safe_url(url: str) -> bool:
             resolved_ips.add(ip_str)
 
         if not resolved_ips:
-            logger.warning(f"No IP addresses resolved for hostname {hostname} and URL: {url}")
+            logger.warning(
+                f"No IP addresses resolved for hostname {hostname} and URL: {url}"
+            )
             return False
 
         for ip in resolved_ips:
@@ -191,6 +217,7 @@ def is_safe_url(url: str) -> bool:
     except Exception as e:
         logger.error(f"URL validation error for {url}: {e}")
         return False
+
 
 def set_max_workers(max_workers: int):
     """Set the maximum number of workers for parallel processing."""
@@ -220,6 +247,7 @@ def search(query: str):
 
     for attempt in range(MAX_RETRIES):
         try:
+
             def ddgs_search():
                 with DDGS() as ddgs:
                     return list(ddgs.text(query, max_results=8))
@@ -438,9 +466,7 @@ def scrape(url: str):
             else:
                 return None
         except Exception:
-            logger.error(
-                f"Unexpected error scraping {url} (attempt {attempt + 1})"
-            )
+            logger.error(f"Unexpected error scraping {url} (attempt {attempt + 1})")
             if attempt < MAX_RETRIES - 1:
                 time.sleep(BACKOFF_FACTOR**attempt)
             else:
@@ -543,9 +569,21 @@ def assess_source_credibility(url: str) -> float:
 
 
 ACADEMIC_STOPWORDS = SOURCE_STOPWORDS | {
-    "about", "best", "breakthroughs", "current", "debate", "guide",
-    "latest", "paper", "papers", "practical", "research", "review",
-    "studies", "study", "trends",
+    "about",
+    "best",
+    "breakthroughs",
+    "current",
+    "debate",
+    "guide",
+    "latest",
+    "paper",
+    "papers",
+    "practical",
+    "research",
+    "review",
+    "studies",
+    "study",
+    "trends",
 }
 
 
@@ -648,17 +686,21 @@ def arxiv_search(query: str, max_results: int = 25, sort_by: str = "relevance"):
                 )
                 papers = []
                 for result in client.results(search_obj):
-                    papers.append({
-                        "id": result.entry_id.split("/")[-1],
-                        "title": result.title,
-                        "authors": [a.name for a in result.authors],
-                        "summary": result.summary,
-                        "published": result.published.strftime("%Y-%m-%d") if result.published else None,
-                        "pdf_url": result.pdf_url,
-                        "categories": result.categories,
-                        "source": "arxiv",
-                        "query": query,
-                    })
+                    papers.append(
+                        {
+                            "id": result.entry_id.split("/")[-1],
+                            "title": result.title,
+                            "authors": [a.name for a in result.authors],
+                            "summary": result.summary,
+                            "published": result.published.strftime("%Y-%m-%d")
+                            if result.published
+                            else None,
+                            "pdf_url": result.pdf_url,
+                            "categories": result.categories,
+                            "source": "arxiv",
+                            "query": query,
+                        }
+                    )
                 return papers
 
             results = arxiv_circuit_breaker.call(do_search)
@@ -671,7 +713,7 @@ def arxiv_search(query: str, max_results: int = 25, sort_by: str = "relevance"):
         except Exception as e:
             logger.error(f"arXiv search error (attempt {attempt + 1}): {e}")
             if attempt < MAX_RETRIES - 1:
-                time.sleep(BACKOFF_FACTOR ** attempt)
+                time.sleep(BACKOFF_FACTOR**attempt)
             else:
                 logger.exception("arXiv search failed after all retries")
                 return []
@@ -730,19 +772,21 @@ def semantic_scholar_search(query: str, limit: int = 20):
 
                     authors = [a.get("name", "") for a in (paper.get("authors") or [])]
 
-                    results.append({
-                        "id": paper_id,
-                        "arxiv_id": arxiv_id,
-                        "title": paper.get("title", ""),
-                        "authors": authors,
-                        "summary": paper.get("abstract", ""),
-                        "year": paper.get("year"),
-                        "citation_count": paper.get("citationCount", 0),
-                        "pdf_url": pdf_url,
-                        "venue": paper.get("venue", ""),
-                        "source": "semantic_scholar",
-                        "query": query,
-                    })
+                    results.append(
+                        {
+                            "id": paper_id,
+                            "arxiv_id": arxiv_id,
+                            "title": paper.get("title", ""),
+                            "authors": authors,
+                            "summary": paper.get("abstract", ""),
+                            "year": paper.get("year"),
+                            "citation_count": paper.get("citationCount", 0),
+                            "pdf_url": pdf_url,
+                            "venue": paper.get("venue", ""),
+                            "source": "semantic_scholar",
+                            "query": query,
+                        }
+                    )
                 return results
 
             results = semantic_scholar_circuit_breaker.call(do_search)
@@ -754,17 +798,19 @@ def semantic_scholar_search(query: str, limit: int = 20):
             return []
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 429:
-                logger.warning("Semantic Scholar rate limit reached; skipping remaining retry attempts")
+                logger.warning(
+                    "Semantic Scholar rate limit reached; skipping remaining retry attempts"
+                )
                 return []
             logger.error(f"Semantic Scholar error (attempt {attempt + 1}): {e}")
             if attempt < MAX_RETRIES - 1:
-                time.sleep(BACKOFF_FACTOR ** attempt)
+                time.sleep(BACKOFF_FACTOR**attempt)
             else:
                 return []
         except Exception as e:
             logger.error(f"Semantic Scholar error (attempt {attempt + 1}): {e}")
             if attempt < MAX_RETRIES - 1:
-                time.sleep(BACKOFF_FACTOR ** attempt)
+                time.sleep(BACKOFF_FACTOR**attempt)
             else:
                 logger.exception("Semantic Scholar search failed after all retries")
                 return []
@@ -807,10 +853,18 @@ def download_paper_pdf(paper_id: str, source: str = "arxiv"):
 
                 pdf_url, title = pdf_circuit_breaker.call(resolve_arxiv)
                 if not pdf_url:
-                    return {"paper_id": paper_id, "status": "error", "error": "paper not found on arXiv"}
+                    return {
+                        "paper_id": paper_id,
+                        "status": "error",
+                        "error": "paper not found on arXiv",
+                    }
 
             else:
-                return {"paper_id": paper_id, "status": "error", "error": f"unknown source: {source}"}
+                return {
+                    "paper_id": paper_id,
+                    "status": "error",
+                    "error": f"unknown source: {source}",
+                }
 
             logger.info(f"Downloading PDF: {pdf_url}")
 
@@ -846,20 +900,26 @@ def download_paper_pdf(paper_id: str, source: str = "arxiv"):
         except CircuitBreakerOpen as e:
             logger.error(f"PDF circuit breaker open: {e}")
             if attempt < MAX_RETRIES - 1:
-                time.sleep(BACKOFF_FACTOR ** attempt)
+                time.sleep(BACKOFF_FACTOR**attempt)
             else:
-                return {"paper_id": paper_id, "status": "error", "error": "circuit breaker open"}
+                return {
+                    "paper_id": paper_id,
+                    "status": "error",
+                    "error": "circuit breaker open",
+                }
         except Exception as e:
             logger.error(f"PDF download error (attempt {attempt + 1}): {e}")
             if attempt < MAX_RETRIES - 1:
-                time.sleep(BACKOFF_FACTOR ** attempt)
+                time.sleep(BACKOFF_FACTOR**attempt)
             else:
                 logger.exception("PDF download failed after all retries")
                 return {"paper_id": paper_id, "status": "error", "error": str(e)}
 
 
 @tool("chunk_paper_text")
-def chunk_paper_text(text: str, paper_id: str, chunk_meta: Optional[Dict[str, Any]] = None):
+def chunk_paper_text(
+    text: str, paper_id: str, chunk_meta: Optional[Dict[str, Any]] = None
+):
     """
     Chunk paper text and store the chunks for citation verification.
 
@@ -872,7 +932,12 @@ def chunk_paper_text(text: str, paper_id: str, chunk_meta: Optional[Dict[str, An
         dict with {paper_id, chunks_count, total_chunks, status}
     """
     if not text or not paper_id:
-        return {"paper_id": paper_id, "chunks_count": 0, "status": "error", "error": "missing text or paper_id"}
+        return {
+            "paper_id": paper_id,
+            "chunks_count": 0,
+            "status": "error",
+            "error": "missing text or paper_id",
+        }
 
     try:
         logger.info(f"Chunking {len(text)} chars for paper {paper_id}")
@@ -937,7 +1002,9 @@ def academic_search_parallel(queries: list[str], sources: Optional[list[str]] = 
                 elif source == "semantic_scholar":
                     futures.append(
                         executor.submit(
-                            semantic_scholar_search.func, query, config.SEMANTIC_SCHOLAR_LIMIT
+                            semantic_scholar_search.func,
+                            query,
+                            config.SEMANTIC_SCHOLAR_LIMIT,
                         )
                     )
 
@@ -1003,7 +1070,9 @@ def filter_and_score_content(
         if not content:
             continue
 
-        content_text = content if isinstance(content, str) else content.get("content", "")
+        content_text = (
+            content if isinstance(content, str) else content.get("content", "")
+        )
         title = "" if isinstance(content, str) else content.get("title", "")
         if not content_text:
             continue

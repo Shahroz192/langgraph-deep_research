@@ -31,10 +31,12 @@ EVAL_TOPICS = [
 def test_research_coverage(eval_case):
     """Test that research covers expected topics with sufficient depth."""
     agent = create_agent()
-    result = agent.invoke({
-        "topic": eval_case["topic"],
-        **get_research_config("normal", 5, 0.1),
-    })
+    result = agent.invoke(
+        {
+            "topic": eval_case["topic"],
+            **get_research_config("normal", 5, 0.1),
+        }
+    )
 
     report = result.get("report", "").lower()
     verification = result.get("citation_verification", {})
@@ -43,23 +45,25 @@ def test_research_coverage(eval_case):
         assert keyword.lower() in report, f"Missing keyword: {keyword}"
 
     papers = result.get("paper_ids", [])
-    assert len(papers) >= eval_case["min_papers"], \
+    assert len(papers) >= eval_case["min_papers"], (
         f"Expected >= {eval_case['min_papers']} papers, got {len(papers)}"
+    )
 
     if verification:
         accuracy = verification.get("claim_accuracy", 0)
-        assert accuracy >= 0.5, \
-            f"Claim accuracy too low: {accuracy:.2f}"
+        assert accuracy >= 0.5, f"Claim accuracy too low: {accuracy:.2f}"
 
 
 @pytest.mark.eval
 def test_citation_precision():
     """Measure citation precision: do cited chunks actually support claims?"""
     agent = create_agent()
-    result = agent.invoke({
-        "topic": "Transformer attention mechanisms",
-        **get_research_config("normal", 5, 0.1),
-    })
+    result = agent.invoke(
+        {
+            "topic": "Transformer attention mechanisms",
+            **get_research_config("normal", 5, 0.1),
+        }
+    )
     verification = result.get("citation_verification", {})
     claims = verification.get("claims", [])
     total = verification.get("total_claims", 0)

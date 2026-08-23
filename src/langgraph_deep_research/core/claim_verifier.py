@@ -14,9 +14,35 @@ logger = logging.getLogger(__name__)
 
 
 _STOPWORDS = {
-    "a", "an", "and", "are", "as", "at", "be", "by", "for", "from",
-    "has", "have", "how", "in", "is", "it", "of", "on", "or", "that",
-    "the", "their", "this", "to", "was", "were", "what", "when", "with",
+    "a",
+    "an",
+    "and",
+    "are",
+    "as",
+    "at",
+    "be",
+    "by",
+    "for",
+    "from",
+    "has",
+    "have",
+    "how",
+    "in",
+    "is",
+    "it",
+    "of",
+    "on",
+    "or",
+    "that",
+    "the",
+    "their",
+    "this",
+    "to",
+    "was",
+    "were",
+    "what",
+    "when",
+    "with",
 }
 
 
@@ -117,9 +143,7 @@ def build_evidence(verification: Dict, paper_meta: Dict[str, Dict]) -> List[Dict
                 "excerpt": chunk.get("text", ""),
             }
         )
-    return [
-        dict(item, number=number) for number, item in enumerate(evidence, start=1)
-    ]
+    return [dict(item, number=number) for number, item in enumerate(evidence, start=1)]
 
 
 def attach_evidence_to_report(report: str, evidence: List[Dict]) -> str:
@@ -210,7 +234,9 @@ class ClaimExtractor:
             logger.warning(f"Unexpected claims format: {type(claims)}")
             return []
         except Exception as e:
-            logger.warning("Claim extraction failed; using local sentence fallback: %s", e)
+            logger.warning(
+                "Claim extraction failed; using local sentence fallback: %s", e
+            )
             return _fallback_claims(text)
 
 
@@ -254,7 +280,9 @@ class ReportVerifier:
         total = len(claims)
         verified = sum(1 for c in claims if c.is_verified)
         contradictory = sum(1 for c in claims if c.contradictory_chunks)
-        unverifiable = sum(1 for c in claims if not c.is_verified and not c.contradictory_chunks)
+        unverifiable = sum(
+            1 for c in claims if not c.is_verified and not c.contradictory_chunks
+        )
 
         return {
             "total_claims": total,
@@ -321,7 +349,9 @@ class ReportVerifier:
         claim_obj.is_verified = len(claim_obj.supporting_chunks) > 0
         if claim_obj.supporting_chunks:
             avg_score = sum(c.get("score", 0) for c in claim_obj.supporting_chunks)
-            claim_obj.confidence = min(avg_score / len(claim_obj.supporting_chunks), 1.0)
+            claim_obj.confidence = min(
+                avg_score / len(claim_obj.supporting_chunks), 1.0
+            )
 
         return claim_obj
 
@@ -339,14 +369,17 @@ class ReportVerifier:
         lines = [
             "## Citation Verification Report\n",
             f"- **Total claims extracted**: {total}",
-            f"- **Verified**: {verified} ({accuracy * 100:.0f}%)" if total > 0 else "- **Verified**: 0",
+            f"- **Verified**: {verified} ({accuracy * 100:.0f}%)"
+            if total > 0
+            else "- **Verified**: 0",
             f"- **Unverifiable**: {unverifiable}",
             f"- **Contradictions found**: {contradictory}",
             "",
         ]
 
         unverified_claims = [
-            c for c in verification["claims"]
+            c
+            for c in verification["claims"]
             if not c["is_verified"] and c["contradictory_count"] == 0
         ]
         if unverified_claims:
@@ -354,7 +387,7 @@ class ReportVerifier:
             lines.append("These claims could not be traced to supporting evidence:")
             lines.append("")
             for c in unverified_claims:
-                lines.append(f"- \"{c['text'][:200]}\"")
+                lines.append(f'- "{c["text"][:200]}"')
 
         contradictory_claims = [
             c for c in verification["claims"] if c["contradictory_count"] > 0
@@ -365,7 +398,7 @@ class ReportVerifier:
             lines.append("These claims have evidence that contradicts them:")
             lines.append("")
             for c in contradictory_claims:
-                lines.append(f"- \"{c['text'][:200]}\"")
+                lines.append(f'- "{c["text"][:200]}"')
 
         lines.append("")
         lines.append("### Verification Methodology")

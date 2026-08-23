@@ -122,12 +122,13 @@ document.addEventListener("DOMContentLoaded", () => {
         sidebarEl.classList.add("visible");
     };
 
-    const addSidebarItem = (container, html) => {
+    const addSidebarItem = (container, html, attrs = {}) => {
         const empty = container.querySelector(".sidebar-empty");
         if (empty) empty.remove();
         const div = document.createElement("div");
         div.className = "sidebar-item";
         div.innerHTML = html;
+        Object.assign(div.dataset, attrs);
         container.appendChild(div);
         showSidebar();
     };
@@ -146,7 +147,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     <div class="sidebar-item-title" title="${escapeHtml(a.title)}">${escapeHtml(a.title || a.url)}</div>
                     <div class="sidebar-item-meta">${escapeHtml(a.source || '')}</div>
                 </div>
-            `);
+            `, { url: a.url || '', title: a.title || a.url || '' });
         });
     };
 
@@ -166,7 +167,11 @@ document.addEventListener("DOMContentLoaded", () => {
                     ${paper.authors?.length ? `<span>${escapeHtml(paper.authors.join(', '))}</span>` : ''}
                 </div>
             </div>
-        `);
+        `, {
+            url: paper.url || '',
+            summary: paper.summary || '',
+            meta: [paper.source, paper.year].filter(Boolean).join(' · '),
+        });
     };
 
     const handlePDFExtractedEvent = (pdf) => {
@@ -189,8 +194,95 @@ document.addEventListener("DOMContentLoaded", () => {
                     ${pdf.chunks ? `<span>${escapeHtml(pdf.chunks)}</span>` : ''}
                 </div>
             </div>
-        `);
+        `, { url: pdf.url || '', title: pdf.title || '', meta: 'Extracted PDF' });
     };
+
+    const openReader = async ({ title, meta, url, summary }) => {
+        const overlay = document.createElement("div");
+        overlay.className = "reader-overlay";
+
+        const panel = document.createElement("div");
+        panel.className = "reader-panel";
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-modal", "true");
+        panel.innerHTML = `
+            <header class="reader-header">
+                <div class="reader-heading">
+                    <h2 class="reader-title"></h2>
+                    <div class="reader-meta"></div>
+                </div>
+                <button class="reader-close" aria-label="Close">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <line x1="18" y1="6" x2="6" y2="18"/>
+                        <line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                </button>
+            </header>
+            <div class="reader-body"></div>
+            <footer class="reader-footer"></footer>
+        `;
+
+        panel.querySelector(".reader-title").textContent = title || "Source";
+        panel.querySelector(".reader-meta").textContent = meta || "";
+        const body = panel.querySelector(".reader-body");
+        const footer = panel.querySelector(".reader-footer");
+
+        if (url) {
+            footer.innerHTML = `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">Open original ↗</a>`;
+        }
+
+        const close = () => {
+            document.removeEventListener("keydown", onKey);
+            overlay.remove();
+        };
+        const onKey = (e) => {
+            if (e.key === "Escape") close();
+        };
+        overlay.addEventListener("click", (e) => {
+            if (e.target === overlay) close();
+        });
+        panel.querySelector(".reader-close").addEventListener("click", close);
+        document.addEventListener("keydown", onKey);
+
+        body.textContent = "Loading…";
+        overlay.appendChild(panel);
+        document.body.appendChild(overlay);
+        panel.querySelector(".reader-close").focus();
+
+        try {
+            if (!url && summary) {
+                body.classList.remove("reader-frame-host");
+                body.textContent = "";
+                body.append(summary);
+            } else if (url) {
+                const frame = document.createElement("iframe");
+                frame.className = "reader-frame";
+                frame.setAttribute("sandbox", "");
+                frame.src = `${API_URL}/preview?url=${encodeURIComponent(url)}`;
+                body.replaceWith(frame);
+            } else {
+                body.textContent = "No preview available for this source.";
+            }
+        } catch (err) {
+            const fallback = document.createElement("p");
+            fallback.className = "reader-fallback";
+            fallback.textContent = `Could not load content for this source (${err.message}). Use “Open original” to view it externally.`;
+            body.replaceWith(fallback);
+        }
+    };
+
+    [sidebarArticles, sidebarPapers, sidebarPDFs].forEach((container) => {
+        container.addEventListener("click", (e) => {
+            const item = e.target.closest(".sidebar-item");
+            if (!item) return;
+            openReader({
+                title: item.dataset.title,
+                meta: item.dataset.meta,
+                url: item.dataset.url,
+                summary: item.dataset.summary,
+            });
+        });
+    });
 
     const displayError = (message) => {
         const reportContainer = createReportContainer();

@@ -56,16 +56,18 @@ def test_analyze_resolves_paraphrased_claim_urls():
     """Claims whose URLs the LLM mutated must survive source resolution."""
     import json
 
-    content = json.dumps({
-        "claims": [
-            {
-                "text": "DPO simplifies RLHF.",
-                # no scheme, www added, trailing slash — none matches exactly
-                "source_urls": ["www.b.test/2/"],
-            }
-        ],
-        "covered": [],
-    })
+    content = json.dumps(
+        {
+            "claims": [
+                {
+                    "text": "DPO simplifies RLHF.",
+                    # no scheme, www added, trailing slash — none matches exactly
+                    "source_urls": ["www.b.test/2/"],
+                }
+            ],
+            "covered": [],
+        }
+    )
     with patch("langgraph_deep_research.graph.gemini_llm", FakeLLM(content)):
         output = analyze_findings(_analysis_state())
 
@@ -76,12 +78,14 @@ def test_analyze_resolves_paraphrased_claim_urls():
 def test_analyze_falls_back_when_all_claims_unresolvable():
     import json
 
-    content = json.dumps({
-        "claims": [
-            {"text": "Claim.", "source_urls": ["https://totally-unrelated.test/x"]}
-        ],
-        "covered": ["What is X?"],
-    })
+    content = json.dumps(
+        {
+            "claims": [
+                {"text": "Claim.", "source_urls": ["https://totally-unrelated.test/x"]}
+            ],
+            "covered": ["What is X?"],
+        }
+    )
     with patch("langgraph_deep_research.graph.gemini_llm", FakeLLM(content)):
         output = analyze_findings(_analysis_state())
 
@@ -93,16 +97,18 @@ def test_analyze_falls_back_when_all_claims_unresolvable():
 def test_analyze_marks_covered_subquestions_and_dedups_sources():
     import json
 
-    content = json.dumps({
-        "claims": [
-            {
-                "text": "X is true.",
-                "source_urls": ["https://a.test/1"],
-                "subquestion": "What is X?",
-            }
-        ],
-        "covered": ["What is X?"],
-    })
+    content = json.dumps(
+        {
+            "claims": [
+                {
+                    "text": "X is true.",
+                    "source_urls": ["https://a.test/1"],
+                    "subquestion": "What is X?",
+                }
+            ],
+            "covered": ["What is X?"],
+        }
+    )
     with patch("langgraph_deep_research.graph.gemini_llm", FakeLLM(content)):
         output = analyze_findings(_analysis_state())
 
@@ -114,10 +120,13 @@ def test_analyze_marks_covered_subquestions_and_dedups_sources():
 
 
 def test_analyze_falls_back_to_deterministic_claims_when_models_fail():
-    with patch(
-        "langgraph_deep_research.graph.gemini_llm",
-        FakeLLM("garbage"),
-    ), patch("langgraph_deep_research.graph.llm", FakeLLM("also garbage")):
+    with (
+        patch(
+            "langgraph_deep_research.graph.gemini_llm",
+            FakeLLM("garbage"),
+        ),
+        patch("langgraph_deep_research.graph.llm", FakeLLM("also garbage")),
+    ):
         output = analyze_findings(_analysis_state())
 
     assert len(output["claims"]) == 2, (
@@ -153,13 +162,15 @@ def test_critique_keeps_draft_on_degenerate_revision():
 def _figure_llm(content):
     import json
 
-    payload = content or json.dumps([
-        {
-            "title": "Evolution timeline",
-            "caption": "Major milestones.",
-            "diagram": "timeline\n    2017 : Transformer",
-        }
-    ])
+    payload = content or json.dumps(
+        [
+            {
+                "title": "Evolution timeline",
+                "caption": "Major milestones.",
+                "diagram": "timeline\n    2017 : Transformer",
+            }
+        ]
+    )
     return payload
 
 
@@ -171,9 +182,7 @@ def test_figures_embedded_before_sources():
         for i in range(5)
     ]
     report = "## 1. Summary\n\nText.\n\n## 6. Sources\n- [a](https://x.test)"
-    with patch(
-        "langgraph_deep_research.graph.gemini_llm", FakeLLM(_figure_llm(None))
-    ):
+    with patch("langgraph_deep_research.graph.gemini_llm", FakeLLM(_figure_llm(None))):
         output = generate_figures_node({"report": report, "claims": claims})
 
     out = output["report"]
@@ -194,9 +203,9 @@ def test_figure_payloads_route_to_the_right_medium():
     diagram_fig = {"diagram": "timeline\n    2017 : T", "title": "t"}
     kind, payload = _figure_payload(diagram_fig)
     assert kind == "diagram"
-    assert _render_figure_markdown(
-        {"kind": kind, "payload": payload}
-    ).startswith("```mermaid")
+    assert _render_figure_markdown({"kind": kind, "payload": payload}).startswith(
+        "```mermaid"
+    )
 
     chart = {
         "chart": {
@@ -212,7 +221,9 @@ def test_figure_payloads_route_to_the_right_medium():
         "labels"
     ] == ["GPT-3", "InstructGPT"]
 
-    kind, payload = _figure_payload({"molecule": {"name": "Benzene", "smiles": "c1ccccc1"}})
+    kind, payload = _figure_payload(
+        {"molecule": {"name": "Benzene", "smiles": "c1ccccc1"}}
+    )
     assert (kind, payload["smiles"]) == ("molecule", "c1ccccc1")
 
     kind, _ = _figure_payload({"equation": "\\frac{1}{2}mv^2"})
@@ -232,14 +243,16 @@ def test_figures_skipped_when_claims_sparse_or_llm_fails():
         def invoke(self, messages):
             raise RuntimeError("down")
 
-    with patch("langgraph_deep_research.graph.gemini_llm", BrokenLLM()), patch(
-        "langgraph_deep_research.graph.llm", BrokenLLM()
+    with (
+        patch("langgraph_deep_research.graph.gemini_llm", BrokenLLM()),
+        patch("langgraph_deep_research.graph.llm", BrokenLLM()),
     ):
-        output = generate_figures_node({
-            **base,
-            "claims": [{"text": "c", "source_urls": ["u"], "subquestion": ""}]
-            * 5,
-        })
+        output = generate_figures_node(
+            {
+                **base,
+                "claims": [{"text": "c", "source_urls": ["u"], "subquestion": ""}] * 5,
+            }
+        )
     assert output["report"] == "# Report"
 
 

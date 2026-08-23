@@ -22,7 +22,11 @@ def test_build_evidence_dedupes_identical_passages():
             {
                 "text": f"Claim variant {i} about PyramidTNT",
                 "supporting_chunks": [
-                    {"text": "pyramid architecture excerpt", "chunk_id": "p1:3", "page": 2}
+                    {
+                        "text": "pyramid architecture excerpt",
+                        "chunk_id": "p1:3",
+                        "page": 2,
+                    }
                 ],
                 "paper_id": "2201.00978",
             }
@@ -30,9 +34,7 @@ def test_build_evidence_dedupes_identical_passages():
         ]
     }
     evidence = build_evidence(verification, {"2201.00978": {"title": "PyramidTNT"}})
-    assert len(evidence) == 1, (
-        f"expected 1 deduped evidence item, got {len(evidence)}"
-    )
+    assert len(evidence) == 1, f"expected 1 deduped evidence item, got {len(evidence)}"
     assert evidence[0]["number"] == 1
 
 
@@ -125,7 +127,10 @@ def test_credibility_gates_keyword_stuffed_low_credibility_pages():
         "title": "Transformer Survey",
     }
     scored = filter_and_score_content(
-        {"https://spam-blog.example.com/x": stuffed, "https://arxiv.org/abs/2": credible},
+        {
+            "https://spam-blog.example.com/x": stuffed,
+            "https://arxiv.org/abs/2": credible,
+        },
         topic,
         min_score=0.0,
     )
@@ -143,9 +148,7 @@ def test_hostname_diversity_cap_in_analysis_selection():
     from langgraph_deep_research import graph
 
     source = inspect.getsource(graph._rank_articles_for_analysis)
-    assert "host_counts" in source, (
-        "analysis selection must cap sources per hostname"
-    )
+    assert "host_counts" in source, "analysis selection must cap sources per hostname"
 
 
 def test_analysis_reserves_slots_for_newest_round():
@@ -154,12 +157,16 @@ def test_analysis_reserves_slots_for_newest_round():
 
     articles = {
         f"https://old{i}.test/x": {
-            "content": "old" * 10, "combined_score": 0.9, "round": 1,
+            "content": "old" * 10,
+            "combined_score": 0.9,
+            "round": 1,
         }
         for i in range(12)
     }
     articles["https://new.test/rlhf"] = {
-        "content": "rlhf", "combined_score": 0.2, "round": 2,
+        "content": "rlhf",
+        "combined_score": 0.2,
+        "round": 2,
     }
 
     picked_urls = [url for url, _ in _rank_articles_for_analysis(articles)]

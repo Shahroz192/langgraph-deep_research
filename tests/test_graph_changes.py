@@ -78,20 +78,28 @@ def test_route_after_analysis_is_deterministic():
     ]
     base = {"claims": [{"text": "c", "source_urls": ["u"], "subquestion": ""}]}
 
-    assert route_after_analysis({**base, "subquestions": subq, "iteration_count": 1}) == "refine_queries"
-    assert route_after_analysis(
-        {**base, "iteration_count": 5, "max_iterations": 5}
-    ) == "finalize"
-    assert route_after_analysis(
-        {
-            "claims": base["claims"],
-            "subquestions": [{**sq, "status": "covered"} for sq in subq],
-            "iteration_count": 1,
-        }
-    ) == "finalize"
-    assert route_after_analysis(
-        {"claims": [], "subquestions": subq, "iteration_count": 1}
-    ) == "finalize"
+    assert (
+        route_after_analysis({**base, "subquestions": subq, "iteration_count": 1})
+        == "refine_queries"
+    )
+    assert (
+        route_after_analysis({**base, "iteration_count": 5, "max_iterations": 5})
+        == "finalize"
+    )
+    assert (
+        route_after_analysis(
+            {
+                "claims": base["claims"],
+                "subquestions": [{**sq, "status": "covered"} for sq in subq],
+                "iteration_count": 1,
+            }
+        )
+        == "finalize"
+    )
+    assert (
+        route_after_analysis({"claims": [], "subquestions": subq, "iteration_count": 1})
+        == "finalize"
+    )
 
 
 def test_refine_queues_next_open_batch_without_llm():
@@ -109,8 +117,13 @@ def test_refine_queues_next_open_batch_without_llm():
 
     assert output["queries"] == ["qb", "qc", "qd"]
     statuses = {sq["question"]: sq["status"] for sq in output["subquestions"]}
-    assert statuses == {"a": "searched", "b": "searched", "c": "searched",
-                        "d": "searched", "e": "open"}
+    assert statuses == {
+        "a": "searched",
+        "b": "searched",
+        "c": "searched",
+        "d": "searched",
+        "e": "open",
+    }
     assert output["iteration_count"] == 2
 
 
@@ -139,11 +152,14 @@ def test_scrape_articles_only_processes_new_urls():
         "source_credibility": {"https://old.test": 0.8},
         "research_history": [],
     }
-    with patch(
-        "langgraph_deep_research.graph.scrape_parallel",
-        return_value={"https://new.test": {"content": "new full", "title": "New"}},
-    ) as scrape_mock, patch(
-        "langgraph_deep_research.graph.assess_source_credibility", return_value=0.6
+    with (
+        patch(
+            "langgraph_deep_research.graph.scrape_parallel",
+            return_value={"https://new.test": {"content": "new full", "title": "New"}},
+        ) as scrape_mock,
+        patch(
+            "langgraph_deep_research.graph.assess_source_credibility", return_value=0.6
+        ),
     ):
         output = scrape_articles(state)
 
@@ -181,10 +197,13 @@ def test_academic_candidates_are_sorted_before_extraction():
         "academic_papers": [],
     }
 
-    with patch(
-        "langgraph_deep_research.graph.academic_search_parallel",
-        return_value=papers,
-    ), patch("langgraph_deep_research.graph.persist_paper") as persist:
+    with (
+        patch(
+            "langgraph_deep_research.graph.academic_search_parallel",
+            return_value=papers,
+        ),
+        patch("langgraph_deep_research.graph.persist_paper") as persist,
+    ):
         output = search_academic_sources(state)
 
     assert output["academic_papers"][0]["id"] == "relevant"
