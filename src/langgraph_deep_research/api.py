@@ -20,6 +20,7 @@ import bleach
 import requests
 from collections import OrderedDict
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langgraph_deep_research.graph import create_agent, get_research_config
 from langgraph_deep_research.config import config
 from langgraph_deep_research.llm_config import configured_llm_backends, GEMINI_MODEL
@@ -115,6 +116,115 @@ async def health_check():
 _MODEL_IDS = {"kilo": config.KILO_MODEL, "gemini": GEMINI_MODEL}
 
 
+# Only the report draft streams to the UI; other LLM calls are internal.
+_STREAM_NODE = "generate_report_draft"
+
+_THOUGHT_TYPES = {"thinking", "reasoning"}
+
+
+# Live runs by research_id, so Stop cancels deterministically even when the
+# disconnect never reaches us (e.g. behind a buffering proxy).
+_ACTIVE_RUNS = {}
+
+
+def _sse(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
+
+
+class ToolEventCollector(BaseCallbackHandler):
+    """Forwards tool start/end runs to the SSE queue.
+
+    LangGraph propagates callbacks into sync nodes, where tools are invoked
+    directly (search.invoke, scrape.invoke, ...), so no node changes needed.
+    """
+
+    def __init__(self, queue: asyncio.Queue):
+        self.queue = queue
+
+    @staticmethod
+    def _label(inputs) -> str:
+        if isinstance(inputs, dict):
+            for value in inputs.values():
+                if isinstance(value, str) and value:
+                    return value[:80]
+        if isinstance(inputs, str):
+            return inputs[:80]
+        return ""
+
+    def on_tool_start(self, serialized, input_str, *, run_id, inputs=None, **kwargs):
+        name = (
+            serialized.get("name", "tool")
+            if isinstance(serialized, dict)
+            else "tool"
+        )
+        # String-invoked tools deliver their argument via input_str;
+        # dict-invoked ones via inputs.
+        detail = self._label(inputs) or (
+            input_str[:80] if isinstance(input_str, str) else ""
+        )
+        self.queue.put_nowait(
+            _sse(
+                "tool_start",
+                {"run_id": str(run_id), "name": name, "input": detail},
+            )
+        )
+
+    def on_tool_end(self, output, *, run_id, **kwargs):
+        self.queue.put_nowait(_sse("tool_end", {"run_id": str(run_id)}))
+
+
+def _chunk_parts(chunk) -> list:
+    """Split an ``AIMessageChunk`` into ("reasoning"|"text", str) parts.
+
+    Providers encode reasoning differently: v1 ``content_blocks``, Gemini
+    thought parts, plain string deltas, and ``reasoning_content`` in
+    additional_kwargs on some OpenAI-compatible gateways.
+    """
+    parts = []
+
+    def add(kind, text):
+        if text:
+            parts.append((kind, text))
+
+    kwargs = getattr(chunk, "additional_kwargs", None) or {}
+    add("reasoning", kwargs.get("reasoning_content"))
+
+    blocks = getattr(chunk, "content_blocks", None)
+    if blocks:
+        for block in blocks:
+            block_type = block.get("type")
+            if block_type in _THOUGHT_TYPES:
+                add(
+                    "reasoning",
+                    block.get("reasoning") or block.get("thinking"),
+                )
+            elif block_type == "text":
+                add("text", block.get("text"))
+        return parts
+
+    content = chunk.content
+    if isinstance(content, str):
+        if kwargs.get("thought"):
+            add("reasoning", content)
+        else:
+            add("text", content)
+    elif isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict):
+                if part.get("type") in _THOUGHT_TYPES or part.get("thought"):
+                    add(
+                        "reasoning",
+                        part.get("thinking")
+                        or part.get("reasoning")
+                        or part.get("text"),
+                    )
+                else:
+                    add("text", part.get("text"))
+            elif isinstance(part, str):
+                add("text", part)
+    return parts
+
+
 @app.get("/v1/models")
 async def list_models():
     return {
@@ -139,24 +249,14 @@ async def research(request: Request, research_request: ResearchRequest):
     research_id = str(uuid.uuid4())
 
     async def research_stream():
-        log_queue = asyncio.Queue()
+        queue: asyncio.Queue = asyncio.Queue()
+        final_state = {}
 
-        class RequestHandler(logging.Handler):
-            def emit(self, record):
-                log_queue.put_nowait(self.format(record))
-
-        root_logger = logging.getLogger()
-        handler = RequestHandler()
-        root_logger.addHandler(handler)
-
-        num_articles_seen = 0
-        num_papers_seen = 0
-
-        def run_research():
-            nonlocal num_articles_seen, num_papers_seen
+        async def produce():
             try:
-                logger.info(f"Starting research for topic: {research_request.topic}")
+                queue.put_nowait(_sse("start", {"research_id": research_id}))
                 agent = create_agent()
+                collector = ToolEventCollector(queue)
 
                 research_config = get_research_config("normal", 5, 0.1)
                 initial_state = {
@@ -164,21 +264,38 @@ async def research(request: Request, research_request: ResearchRequest):
                     **research_config,
                 }
 
-                recursion_limit = get_recursion_limit()
+                num_articles_seen = 0
+                num_papers_seen = 0
 
-                # "values" snapshots persist the full state; the last "updates"
-                # delta only contains keys its node returned.
-                final_state = None
-                for mode, event in agent.stream(
+                async for mode, event in agent.astream(
                     initial_state,
-                    config={"recursion_limit": recursion_limit},
-                    stream_mode=["updates", "values"],
+                    config={
+                        "recursion_limit": get_recursion_limit(),
+                        "callbacks": [collector],
+                    },
+                    stream_mode=["updates", "values", "messages"],
                 ):
                     if mode == "values":
-                        final_state = event
+                        final_state.update(event)
                         continue
+
+                    if mode == "messages":
+                        chunk, metadata = event
+                        node = metadata.get("langgraph_node")
+                        # Reasoning streams from every LLM call; answer text
+                        # only from the report draft.
+                        lines = []
+                        for kind, text in _chunk_parts(chunk):
+                            if kind == "reasoning":
+                                lines.append(_sse("reasoning", {"text": text}))
+                            elif node == _STREAM_NODE:
+                                lines.append(_sse("token", {"text": text}))
+                        if lines:
+                            queue.put_nowait("".join(lines))
+                        continue
+
                     for node_name, output in event.items():
-                        articles = output.get("articles", {})
+                        articles = output.get("articles", {}) if output else {}
                         if articles and isinstance(articles, dict):
                             new_articles = []
                             for url, data in articles.items():
@@ -200,115 +317,157 @@ async def research(request: Request, research_request: ResearchRequest):
                             if new_articles and len(new_articles) > num_articles_seen:
                                 batch = new_articles[num_articles_seen:]
                                 num_articles_seen = len(new_articles)
-                                log_queue.put_nowait(
-                                    f"event: articles\ndata: {json.dumps(batch)}\n\n"
+                                queue.put_nowait(
+                                    _sse("articles", batch)
                                 )
 
-                        papers = output.get("academic_papers", [])
+                        papers = output.get("academic_papers", []) or []
                         if papers and len(papers) > num_papers_seen:
                             batch = papers[num_papers_seen:]
                             num_papers_seen = len(papers)
                             for p in batch:
-                                log_queue.put_nowait(
-                                    f"event: paper\ndata: {
-                                        json.dumps(
-                                            {
-                                                'id': p.get('id', ''),
-                                                'title': p.get('title', '')[:120],
-                                                'authors': p.get('authors', [])[:3],
-                                                'source': p.get('source', 'arxiv'),
-                                                'year': str(p.get('published', ''))[:4]
-                                                if p.get('published')
-                                                else '',
-                                                'url': p.get('pdf_url') or '',
-                                                'summary': p.get('summary', ''),
-                                            }
-                                        )
-                                    }\n\n"
+                                queue.put_nowait(
+                                    _sse(
+                                        "paper",
+                                        {
+                                            "id": p.get("id", ""),
+                                            "title": p.get("title", "")[:120],
+                                            "authors": p.get("authors", [])[:3],
+                                            "source": p.get(
+                                                "source", "arxiv"
+                                            ),
+                                            "year": str(p.get("published", ""))[
+                                                :4
+                                            ]
+                                            if p.get("published")
+                                            else "",
+                                            "url": p.get("pdf_url") or "",
+                                            "summary": p.get("summary", ""),
+                                        },
+                                    )
                                 )
 
-                        analyses = output.get("paper_analyses", {})
+                        analyses = output.get("paper_analyses", {}) or {}
                         if analyses and isinstance(analyses, dict):
                             for pid, analysis in analyses.items():
-                                log_queue.put_nowait(
-                                    f"event: pdf_extracted\ndata: {
-                                        json.dumps(
-                                            {
-                                                'id': pid,
-                                                'title': analysis.get('title', '')[
-                                                    :120
-                                                ],
-                                                'authors': analysis.get('authors', [])[
-                                                    :3
-                                                ],
-                                                'methodology': analysis.get(
-                                                    'methodology', ''
-                                                ),
-                                                'pages': analysis.get('pages', 0),
-                                                'chunks': analysis.get(
-                                                    'chunks_count', 0
-                                                ),
-                                                'url': analysis.get('url') or '',
-                                            }
-                                        )
-                                    }\n\n"
+                                queue.put_nowait(
+                                    _sse(
+                                        "pdf_extracted",
+                                        {
+                                            "id": pid,
+                                            "title": analysis.get("title", "")[
+                                                :120
+                                            ],
+                                            "authors": analysis.get(
+                                                "authors", []
+                                            )[:3],
+                                            "methodology": analysis.get(
+                                                "methodology", ""
+                                            ),
+                                            "pages": analysis.get("pages", 0),
+                                            "chunks": analysis.get(
+                                                "chunks_count", 0
+                                            ),
+                                            "url": analysis.get("url") or "",
+                                        },
+                                    )
                                 )
 
-                # A missing report means the graph failed. Rerunning the graph here
-                # would duplicate searches, provider calls, and side effects.
-                if not final_state or not final_state.get("report"):
+                # A missing report means the graph failed. Re-running the
+                # graph here would duplicate searches and side effects.
+                if not final_state.get("report"):
                     raise RuntimeError("Research graph ended without a report")
 
-                # Store research in history. Fields must come from the full final
-                # state; nodes like verify_citations return narrow deltas that
-                # would silently default every other field to empty.
+                # Fields must come from the full final state; nodes like
+                # verify_citations return narrow deltas.
                 research_data = {
                     "topic": research_request.topic,
                     "report": final_state["report"],
                     "timestamp": datetime.now().isoformat(),
                     "research_history": final_state.get("research_history", []),
-                    "source_credibility": final_state.get("source_credibility", {}),
-                    "research_depth": final_state.get("research_depth", "normal"),
+                    "source_credibility": final_state.get(
+                        "source_credibility", {}
+                    ),
+                    "research_depth": final_state.get(
+                        "research_depth", "normal"
+                    ),
                 }
                 add_history_entry(research_id, research_data)
 
-                logger.info(f"Research completed for topic: {research_request.topic}")
-                report_data = {"report": research_data["report"]}
-
-                log_queue.put_nowait(
-                    f"event: report\ndata: {json.dumps(report_data)}\n\n"
+                queue.put_nowait(
+                    _sse(
+                        "report",
+                        {
+                            "report": research_data["report"],
+                            "research_id": research_id,
+                        },
+                    )
                 )
-
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
-                logger.error(
-                    f"Error processing research for topic {research_request.topic}: {str(e)}"
+                logger.exception(
+                    "Error processing research for topic %s",
+                    research_request.topic,
                 )
-                error_data = {"error": str(e)}
-                log_queue.put_nowait(
-                    f"event: error\ndata: {json.dumps(error_data)}\n\n"
-                )
+                queue.put_nowait(_sse("error", {"error": str(e)}))
             finally:
-                log_queue.put_nowait(None)
-                root_logger.removeHandler(handler)
+                queue.put_nowait(None)
 
-        threading.Thread(target=run_research).start()
+        producer = asyncio.create_task(produce())
+        _ACTIVE_RUNS[research_id] = producer
 
-        while True:
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=15)
+                except asyncio.TimeoutError:
+                    # A producer killed before it ever ran never enqueues
+                    # the None sentinel.
+                    if producer.done():
+                        break
+                    yield "event: heartbeat\ndata: {}\n\n"
+                    continue
+                if item is None:
+                    break
+                yield item
             try:
-                log_message = await asyncio.wait_for(log_queue.get(), timeout=10)
-            except asyncio.TimeoutError:
-                yield "event: heartbeat\ndata: {}\n\n"
-                continue
-            if log_message is None:
-                break
-            if "event:" in log_message:
-                yield log_message
-            else:
-                log_data = {"log": log_message}
-                yield f"event: log\ndata: {json.dumps(log_data)}\n\n"
-            await asyncio.sleep(0.1)
+                await producer
+            except asyncio.CancelledError:
+                pass
+        except asyncio.CancelledError:
+            # Cancelling the producer closes the astream iterator, so no new
+            # supersteps launch. Ceiling: a sync LLM call already running in
+            # a worker thread finishes server-side, result discarded.
+            producer.cancel()
+            try:
+                await producer
+            except BaseException:
+                pass
+            raise
+        finally:
+            _ACTIVE_RUNS.pop(research_id, None)
 
     return StreamingResponse(research_stream(), media_type="text/event-stream")
+
+
+@app.post("/research/{research_id}/stop")
+async def stop_research(research_id: str):
+    """Cancel an in-flight research run; no-op for unknown/finished IDs."""
+    if not re.match(
+        r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", research_id
+    ):
+        raise HTTPException(status_code=400, detail="Invalid research ID format")
+
+    task = _ACTIVE_RUNS.get(research_id)
+    if task is None:
+        raise HTTPException(
+            status_code=404, detail="No active research run for this ID"
+        )
+    # Pop before cancelling so a duplicate Stop gets a clean 404.
+    _ACTIVE_RUNS.pop(research_id, None)
+    task.cancel()
+    return {"stopped": True}
 
 
 @app.get("/research/{research_id}")

@@ -3,15 +3,29 @@ document.addEventListener("DOMContentLoaded", () => {
     const topicInput = document.getElementById("topic-input");
     const startResearchBtn = document.getElementById("start-research-btn");
     const contentWrapper = document.querySelector(".content-wrapper");
-    const logWrapper = document.getElementById("log-wrapper");
-    const latestLog = document.getElementById("latest-log");
-    const toggleLogsBtn = document.getElementById("toggle-logs-btn");
-    const logHistory = document.getElementById("log-history");
-    
+
     // --- State ---
     let abortController = null;
+    let currentResearchId = null;
+    let runContainer = null;
     const API_URL = window.location.origin;
-    let logMessages = [];
+    let liveReportEl = null;
+    let liveTextEl = null;
+    let liveCursorEl = null;
+    let reasoningPanelEl = null;
+    let reasoningBodyEl = null;
+    let hasReceivedToken = false;
+    let toolRowCount = 0;
+
+    const TOOL_LABELS = {
+        web_search: "Searching web",
+        web_scrape: "Reading article",
+        arxiv_search: "Searching arXiv",
+        semantic_scholar_search: "Searching Semantic Scholar",
+        download_paper_pdf: "Downloading PDF",
+        chunk_paper_text: "Indexing paper",
+        persist_paper: "Saving paper",
+    };
 
     // --- Functions ---
 
@@ -25,44 +39,175 @@ document.addEventListener("DOMContentLoaded", () => {
         }[c]));
 
     /**
-     * Creates and appends the research report container.
+     * Creates the report container, replacing any live stream in the run.
      * @returns {HTMLElement} The container for the report.
      */
     const createReportContainer = () => {
-        // Remove existing report if one exists
-        const existingReport = document.getElementById("report-container");
-        if (existingReport) {
-            existingReport.remove();
-        }
-
+        const host = ensureRunContainer();
+        host.replaceChildren();
         const reportContainer = document.createElement("div");
-        reportContainer.id = "report-container";
         reportContainer.className = "report-container";
-        contentWrapper.appendChild(reportContainer);
+        host.appendChild(reportContainer);
         return reportContainer;
     };
 
-    /**
-     * Displays the research report.
-     * @param {string} report - The markdown report from the agent.
-     */
-    const displayReport = (report) => {
-        const reportContainer = createReportContainer();
-        // Sanitize HTML to prevent XSS attacks using DOM-based parsing
-        const html = DOMPurify.sanitize(marked.parse(report), { RETURN_DOM: true });
-        while (html.firstChild) {
-            reportContainer.appendChild(html.firstChild);
+    const hideWelcome = () => {
+        const welcomeMessage = document.getElementById("welcome-message");
+        if (welcomeMessage) {
+            welcomeMessage.style.display = "none";
         }
+    };
 
-        // Render figures embedded by the research pipeline.
-        const diagrams = reportContainer.querySelectorAll("code.language-mermaid");
+    /** Switch to chat layout: right user bubble, left progress thread. */
+    const enterChatMode = (topic) => {
+        hideWelcome();
+        contentWrapper.classList.add("chatting");
+        document.body.classList.add("docked");
+
+        const bubble = document.createElement("div");
+        bubble.className = "user-bubble";
+        bubble.textContent = topic;
+        contentWrapper.appendChild(bubble);
+
+        runContainer = null;
+        bubble.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+
+    const ensureRunContainer = () => {
+        if (!runContainer) {
+            runContainer = document.createElement("div");
+            runContainer.className = "assistant-msg";
+            contentWrapper.appendChild(runContainer);
+        }
+        return runContainer;
+    };
+
+    /** Keep the viewport pinned to new content unless the user scrolled up. */
+    const scrollFollow = (el) => {
+        const nearBottom =
+            window.innerHeight + window.scrollY >= document.body.offsetHeight - 120;
+        if (nearBottom) {
+            el.scrollIntoView({ block: "end", behavior: "instant" });
+        }
+    };
+
+    const ensureLiveReport = () => {
+        if (liveReportEl) return;
+        const container = ensureRunContainer();
+        liveReportEl = document.createElement("div");
+        liveReportEl.className = "live-report";
+        container.appendChild(liveReportEl);
+    };
+
+    const ensureReasoningPanel = () => {
+        if (reasoningPanelEl) return;
+        const container = ensureRunContainer();
+        reasoningPanelEl = document.createElement("details");
+        reasoningPanelEl.className = "reasoning-panel";
+        reasoningPanelEl.open = true;
+        const summary = document.createElement("summary");
+        summary.textContent = "Reasoning";
+        reasoningBodyEl = document.createElement("div");
+        reasoningBodyEl.className = "reasoning-body";
+        reasoningPanelEl.append(summary, reasoningBodyEl);
+        container.appendChild(reasoningPanelEl);
+    };
+
+    let liveBuffer = "";
+    let liveRenderTimer = null;
+
+    /**
+     * Progressive markdown render of the token buffer, throttled. An
+     * unclosed trailing ``` fence is held back until it completes so
+     * partial mermaid/chart blocks never render as broken figures.
+     */
+    const scheduleLiveRender = () => {        if (liveRenderTimer) return;
+        liveRenderTimer = setTimeout(() => {
+            liveRenderTimer = null;
+            if (!liveReportEl) return;
+            let md = liveBuffer;
+            const fences = (md.match(/```/g) || []).length;
+            if (fences % 2 === 1) md += "\n```";
+            liveReportEl.innerHTML = DOMPurify.sanitize(marked.parse(md));
+            const cursor = document.createElement("span");
+            cursor.className = "stream-cursor";
+            cursor.textContent = "▊";
+            liveReportEl.appendChild(cursor);
+            enhanceReport(liveReportEl);
+            scrollFollow(liveReportEl);
+        }, 150);
+    };
+
+    const handleTokenEvent = (text) => {
+        hideWelcome();
+        if (!hasReceivedToken) {
+            document
+                .querySelectorAll(".reasoning-panel[open]")
+                .forEach((p) => (p.open = false));
+        }
+        hasReceivedToken = true;
+        ensureLiveReport();
+        liveBuffer += text;
+        scheduleLiveRender();
+    };
+
+    const finalizeReasoningBlock = () => {
+        if (!reasoningPanelEl) return;
+        // Drop empty panels instead of stacking blanks.
+        if (!reasoningBodyEl?.textContent?.length) {
+            reasoningPanelEl.remove();
+        }
+        reasoningPanelEl = null;
+        reasoningBodyEl = null;
+    };
+
+    const handleToolStart = ({ run_id, name, input }) => {
+        const host = ensureRunContainer();
+        finalizeReasoningBlock();
+        const row = document.createElement("div");
+        row.className = "tool-row pending";
+        row.dataset.runId = run_id;
+        const label = TOOL_LABELS[name] || name;
+        row.innerHTML = `
+            <span class="tool-spin" aria-hidden="true"></span>
+            <svg class="tool-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+            <span class="tool-name">${escapeHtml(label)}</span>
+            ${input ? `<span class="tool-detail">${escapeHtml(input)}</span>` : ""}
+        `;
+        host.appendChild(row);
+        toolRowCount += 1;
+        if (toolRowCount > 40) {
+            const first = host.querySelector(".tool-row");
+            if (first) first.remove();
+        }
+    };
+
+    const handleToolEnd = ({ run_id }) => {
+        const host = ensureRunContainer();
+        const row = host.querySelector(`[data-run-id="${run_id}"]`);
+        if (row) {
+            row.classList.remove("pending");
+            row.classList.add("done");
+        }
+    };
+
+    const handleReasoningEvent = (text) => {
+        hideWelcome();
+        ensureReasoningPanel();
+        reasoningBodyEl.append(document.createTextNode(text));
+        reasoningBodyEl.scrollTop = reasoningBodyEl.scrollHeight;
+    };
+
+    /** Shared figure/math post-processing for live and final renders. */
+    const enhanceReport = (container) => {
+        const diagrams = container.querySelectorAll("code.language-mermaid");
         if (diagrams.length > 0 && window.mermaid) {
             mermaid.run({ nodes: diagrams }).catch((e) =>
                 console.warn("Mermaid rendering failed:", e)
             );
         }
 
-        reportContainer.querySelectorAll("code.language-chart").forEach((el) => {
+        container.querySelectorAll("code.language-chart").forEach((el) => {
             try {
                 const spec = JSON.parse(el.textContent);
                 const canvas = document.createElement("canvas");
@@ -84,7 +229,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         if (window.SmilesDrawer) {
             const drawer = new SmilesDrawer.SmiDrawer();
-            reportContainer.querySelectorAll("code.language-smiles").forEach((el) => {
+            container.querySelectorAll("code.language-smiles").forEach((el) => {
                 const div = document.createElement("div");
                 div.className = "smiles";
                 div.dataset.smiles = el.textContent;
@@ -94,19 +239,31 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         if (window.renderMathInElement) {
-            renderMathInElement(reportContainer, {
+            renderMathInElement(container, {
                 delimiters: [
                     { left: "$$", right: "$$", display: true },
                     { left: "$", right: "$", display: false },
                 ],
             });
         }
+    };
+
+    /**
+     * Displays the research report.
+     * @param {string} report - The markdown report from the agent.
+     */
+    const displayReport = (report) => {
+        const reportContainer = createReportContainer();
+        // Sanitize HTML to prevent XSS attacks using DOM-based parsing
+        const html = DOMPurify.sanitize(marked.parse(report), { RETURN_DOM: true });
+        while (html.firstChild) {
+            reportContainer.appendChild(html.firstChild);
+        }
+
+        enhanceReport(reportContainer);
 
         // Hide welcome message when report is displayed
-        const welcomeMessage = document.getElementById("welcome-message");
-        if (welcomeMessage) {
-            welcomeMessage.style.display = "none";
-        }
+        hideWelcome();
     };
 
     /**
@@ -289,17 +446,27 @@ document.addEventListener("DOMContentLoaded", () => {
         reportContainer.innerHTML = `<p class="error">${escapeHtml(message)}</p>`;
         
         // Hide welcome message when error is displayed
-        const welcomeMessage = document.getElementById("welcome-message");
-        if (welcomeMessage) {
-            welcomeMessage.style.display = "none";
-        }
+        hideWelcome();
     };
-    
+
+    const displayNotice = (message) => {
+        const reportContainer = createReportContainer();
+        reportContainer.innerHTML = `<p class="notice">${escapeHtml(message)}</p>`;
+        hideWelcome();
+    };
+
     const stopResearch = () => {
-        if (abortController) {
-            abortController.abort();
-            resetUI();
+        if (!abortController) return;
+        const researchId = currentResearchId;
+        abortController.abort();
+        // The closed SSE connection is only a fallback; proxies may delay
+        // delivering the disconnect.
+        if (researchId) {
+            fetch(`${API_URL}/research/${researchId}/stop`, { method: "POST" })
+                .catch(() => {});
         }
+        displayNotice("Research stopped.");
+        resetUI();
     };
 
     /**
@@ -309,25 +476,40 @@ document.addEventListener("DOMContentLoaded", () => {
         const topic = topicInput.value.trim();
         if (!topic) return;
 
+        topicInput.value = "";
+        resizeTopicInput();
+
         // Reset sidebar
         sidebarEl.classList.remove("visible");
         sidebarArticles.innerHTML = '<div class="sidebar-empty">No articles found yet</div>';
         sidebarPapers.innerHTML = '<div class="sidebar-empty">No papers found yet</div>';
         sidebarPDFs.innerHTML = '<div class="sidebar-empty">No PDFs extracted yet</div>';
 
-        startResearchBtn.disabled = true;
-        startResearchBtn.classList.add('loading');
-        // Change button icon to stop
+        // The button becomes the Stop control while a run is active.
+        startResearchBtn.disabled = false;
+        startResearchBtn.classList.add('stop');
+        startResearchBtn.setAttribute('aria-label', 'Stop research');
         const iconSpan = startResearchBtn.querySelector('.icon');
         if (iconSpan) {
-            iconSpan.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="6" y="6" width="12" height="12" stroke="currentColor" stroke-width="2"/></svg>';
+            iconSpan.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><rect x="6" y="6" width="12" height="12" stroke="currentColor" stroke-width="2"/></svg>';
         }
         topicInput.disabled = true;
-        logWrapper.style.display = "block";
-        latestLog.textContent = "";
-        logHistory.innerHTML = "";
-        logMessages = [];
-        
+
+        liveReportEl = null;
+        liveTextEl = null;
+        liveCursorEl = null;
+        reasoningPanelEl = null;
+        reasoningBodyEl = null;
+        toolRowCount = 0;
+        hasReceivedToken = false;
+        liveBuffer = "";
+        if (liveRenderTimer) {
+            clearTimeout(liveRenderTimer);
+            liveRenderTimer = null;
+        }
+        currentResearchId = null;
+        enterChatMode(topic);
+
         abortController = new AbortController();
 
         try {
@@ -361,11 +543,17 @@ document.addEventListener("DOMContentLoaded", () => {
                         if (i + 1 < lines.length && lines[i + 1].startsWith("data: ")) {
                             const dataLine = lines[i + 1];
                             const data = JSON.parse(dataLine.substring(6).trim());
-                            
-                            if (event === "log") {
-                                latestLog.textContent = data.log;
-                                logMessages.push(data.log);
-                                updateLogHistory();
+
+                            if (event === "start") {
+                                currentResearchId = data.research_id;
+                            } else if (event === "tool_start") {
+                                handleToolStart(data);
+                            } else if (event === "tool_end") {
+                                handleToolEnd(data);
+                            } else if (event === "reasoning") {
+                                handleReasoningEvent(data.text);
+                            } else if (event === "token") {
+                                handleTokenEvent(data.text);
                             } else if (event === "articles") {
                                 handleArticlesEvent(data);
                             } else if (event === "paper") {
@@ -384,8 +572,17 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 }
             }
+
+            // Stream ended without report/error (run cancelled via stop
+            // endpoint); restore the UI.
+            if (abortController) {
+                displayNotice("Research stopped.");
+                resetUI();
+            }
         } catch (error) {
-            if (error.name !== "AbortError") {
+            if (error.name === "AbortError") {
+                displayNotice("Research stopped.");
+            } else {
                 console.error("Error starting research:", error);
                 displayError(`Error: ${error.message}`);
             }
@@ -394,33 +591,17 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const resetUI = () => {
         startResearchBtn.disabled = false;
-        startResearchBtn.classList.remove('loading');
-        // Revert button icon to original arrow
+        startResearchBtn.classList.remove('stop');
+        startResearchBtn.setAttribute('aria-label', 'Send');
         const iconSpan = startResearchBtn.querySelector('.icon');
         if (iconSpan) {
-            iconSpan.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M22 2L11 13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 2L15 22L11 13L2 9L22 2Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+            iconSpan.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M12 20V4M5 11L12 4L19 11" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
         }
         topicInput.disabled = false;
         abortController = null;
-        logWrapper.style.display = "none";
-    };
-
-    const updateLogHistory = () => {
-        logHistory.innerHTML = "";
-        const recentLogs = logMessages.slice(-5);
-        recentLogs.forEach(log => {
-            const logEntry = document.createElement("p");
-            logEntry.textContent = log;
-            logHistory.appendChild(logEntry);
-        });
     };
     
     // --- Event Listeners ---
-
-    toggleLogsBtn.addEventListener("click", () => {
-        const isHidden = logHistory.style.display === "none";
-        logHistory.style.display = isHidden ? "block" : "none";
-    });
 
     startResearchBtn.addEventListener("click", () => {
         if (abortController) {
@@ -436,6 +617,12 @@ document.addEventListener("DOMContentLoaded", () => {
             handleResearchSubmit();
         }
     });
+
+    const resizeTopicInput = () => {
+        topicInput.style.height = "auto";
+        topicInput.style.height = `${topicInput.scrollHeight}px`;
+    };
+    topicInput.addEventListener("input", resizeTopicInput);
 
     // Add event listeners for prompt pills
     const promptPills = document.querySelectorAll('.prompt-pill');

@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Deep Research Agent</title>
-    <link rel="stylesheet" href="/static/styles.css?v=3">
+    <link rel="stylesheet" href="/static/styles.css?v=10">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@600&family=Inter:wght@400;500&display=swap"
@@ -20,17 +20,14 @@
             </div>
 
             <div class="search-form-wrapper">
-                <input type="text" id="topic-input" class="search-input" placeholder="Ask a research question...">
+                <textarea id="topic-input" class="search-input" rows="1" placeholder="Ask a research question..."></textarea>
                 <button id="start-research-btn" class="send-btn" aria-label="Send">
                     <span class="icon">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <path d="M22 2L11 13" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                stroke-linejoin="round" />
-                            <path d="M22 2L15 22L11 13L2 9L22 2Z" stroke="currentColor" stroke-width="2"
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M12 20V4M5 11L12 4L19 11" stroke="currentColor" stroke-width="2.5"
                                 stroke-linecap="round" stroke-linejoin="round" />
                         </svg>
                     </span>
-                    <span class="spinner"></span>
                 </button>
             </div>
 
@@ -39,17 +36,6 @@
                 <button class="prompt-pill" data-prompt="Latest advancements in AI">Latest AI Advancements</button>
                 <button class="prompt-pill" data-prompt="Climate change solutions">Climate Solutions</button>
                 <button class="prompt-pill" data-prompt="Future of renewable energy">Renewable Energy Future</button>
-            </div>
-
-            <div id="log-wrapper" class="log-wrapper" style="display: none;">
-                <div id="latest-log" class="latest-log"></div>
-                <button id="toggle-logs-btn" class="toggle-logs-btn" aria-label="Toggle Logs">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M6 9L12 15L18 9" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                            stroke-linejoin="round" />
-                    </svg>
-                </button>
-                <div id="log-history" class="log-history" style="display: none;"></div>
             </div>
 
             <div id="report-area"></div>
@@ -96,7 +82,7 @@
             mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
         }
     </script>
-    <script src="/static/app.js?v=4"></script>
+    <script src="/static/app.js?v=10"></script>
 </body>
 
 </html>

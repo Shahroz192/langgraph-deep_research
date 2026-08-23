@@ -9,6 +9,7 @@ from io import BytesIO
 from urllib.parse import urljoin, urlparse
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import contextvars
 from typing import Optional, Dict, Any
 from bs4 import BeautifulSoup
 from ddgs import DDGS
@@ -305,8 +306,11 @@ def search_parallel(queries: list[str]):
     failed_queries = 0
 
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+        # copy_context carries callback/tracing config into worker threads;
+        # ThreadPoolExecutor does not propagate contextvars on its own.
+        ctx = contextvars.copy_context()
         future_to_query = {
-            executor.submit(search.invoke, query): query for query in queries
+            executor.submit(ctx.run, search.invoke, query): query for query in queries
         }
         for future in as_completed(future_to_query):
             query = future_to_query[future]
@@ -488,7 +492,12 @@ def scrape_parallel(urls: list[str]):
     failed_scrapes = 0
 
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-        future_to_url = {executor.submit(scrape.invoke, url): url for url in urls}
+        # copy_context carries callback/tracing config into worker threads;
+        # ThreadPoolExecutor does not propagate contextvars on its own.
+        ctx = contextvars.copy_context()
+        future_to_url = {
+            executor.submit(ctx.run, scrape.invoke, url): url for url in urls
+        }
         for future in as_completed(future_to_url):
             url = future_to_url[future]
             try:
@@ -990,21 +999,25 @@ def academic_search_parallel(queries: list[str], sources: Optional[list[str]] = 
     all_results = []
 
     with ThreadPoolExecutor(max_workers=config.MAX_WORKERS) as executor:
+        # Invoke the Tool wrapper, not .func, so tool runs surface in callbacks.
+        ctx = contextvars.copy_context()
         futures = []
         for query in queries:
             for source in sources:
                 if source == "arxiv":
                     futures.append(
                         executor.submit(
-                            arxiv_search.func, query, config.ARXIV_MAX_RESULTS
+                            ctx.run,
+                            arxiv_search.invoke,
+                            {"query": query, "max_results": config.ARXIV_MAX_RESULTS},
                         )
                     )
                 elif source == "semantic_scholar":
                     futures.append(
                         executor.submit(
-                            semantic_scholar_search.func,
-                            query,
-                            config.SEMANTIC_SCHOLAR_LIMIT,
+                            ctx.run,
+                            semantic_scholar_search.invoke,
+                            {"query": query, "limit": config.SEMANTIC_SCHOLAR_LIMIT},
                         )
                     )
 

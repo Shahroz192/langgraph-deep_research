@@ -34,17 +34,59 @@ _log = logging.getLogger(__name__)
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite")
 PRIMARY_LLM = os.getenv("PRIMARY_LLM", "kilo").lower()
 
-_kilo = ChatOpenAI(
+# Opt-in; only reasoning models (o-series, gpt-5, DeepSeek-R1-style) accept
+# this.
+KILO_REASONING_EFFORT = os.getenv("KILO_REASONING_EFFORT")
+
+_kilo_kwargs = (
+    {"reasoning_effort": KILO_REASONING_EFFORT} if KILO_REASONING_EFFORT else {}
+)
+
+
+class KiloChatOpenAI(ChatOpenAI):
+    """Surfaces the kilo gateway's ``reasoning`` stream deltas.
+
+    langchain-openai drops ``reasoning``/``reasoning_content`` chat-completion
+    deltas entirely, so thinking traces never reach callbacks. Lift them into
+    additional_kwargs, where api._chunk_parts already looks.
+    """
+
+    def _convert_chunk_to_generation_chunk(
+        self, chunk, default_chunk_class, base_generation_info
+    ):
+        generation_chunk = super()._convert_chunk_to_generation_chunk(
+            chunk, default_chunk_class, base_generation_info
+        )
+        if generation_chunk is None:
+            return None
+        choices = chunk.get("choices") or []
+        delta = (choices[0].get("delta") or {}) if choices else {}
+        reasoning = delta.get("reasoning") or delta.get("reasoning_content")
+        if isinstance(reasoning, str) and reasoning:
+            message = generation_chunk.message
+            previous = message.additional_kwargs.get("reasoning_content", "")
+            message.additional_kwargs = {
+                **message.additional_kwargs,
+                "reasoning_content": previous + reasoning,
+            }
+        return generation_chunk
+
+
+_kilo = KiloChatOpenAI(
     model=config.KILO_MODEL,
     api_key=config.KILO_API_KEY,
     base_url=config.KILO_BASE_URL,
     max_retries=0,
+    **_kilo_kwargs,
 )
 
 _gemini = ChatGoogleGenerativeAI(
     model=GEMINI_MODEL,
     google_api_key=config.GOOGLE_API_KEY,
     max_retries=0,
+    # _normalized drops thought blocks on non-streaming paths, keeping the
+    # str-content contract.
+    include_thoughts=True,
 )
 
 

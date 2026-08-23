@@ -1,13 +1,13 @@
 :root {
-    --background-color: #0f172a;
-    --surface-color: #1e293b;
-    --surface-hover: #27364a;
-    --border-color: #334155;
+    --background-color: #000000;
+    --surface-color: #141414;
+    --surface-hover: #1f1f1f;
+    --border-color: #2a2a2a;
     --primary-text-color: #e2e8f0;
     --secondary-text-color: #94a3b8;
     --muted-text-color: #64748b;
-    --input-bg-color: #1e293b;
-    --input-border-color: #334155;
+    --input-bg-color: #000000;
+    --input-border-color: #2e2e2e;
     --input-focus-border: #3b82f6;
     --action-button-bg: #2563eb;
     --action-button-text: #fff;
@@ -157,11 +157,11 @@ body {
 .reader-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(2, 6, 23, 0.7);
+    background: rgba(0, 0, 0, 0.7);
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 24px;
+    padding: 0;
     z-index: 100;
 }
 
@@ -169,8 +169,8 @@ body {
     background: var(--surface-color);
     border: 1px solid var(--border-color);
     border-radius: 10px;
-    width: min(720px, 100%);
-    height: min(80vh, 900px);
+    width: 80vw;
+    height: 80vh;
     display: flex;
     flex-direction: column;
     text-align: left;
@@ -282,16 +282,23 @@ body {
 }
 
 .search-input {
+    /* border-box: height (incl. the JS-set scrollHeight) covers padding and
+       border; content-box double-counts them and inflates the box. */
+    box-sizing: border-box;
     width: 100%;
-    height: 56px;
+    min-height: 56px;
+    max-height: 40vh;
+    /* Rounded rectangle / capsule corners matching 56px min-height */
     border-radius: 28px;
     border: 1px solid var(--input-border-color);
     background-color: var(--input-bg-color);
-    padding: 0 60px 0 24px;
+    padding: 16px 56px 16px 24px;
     font-size: 1rem;
     font-family: var(--font-family-body);
     color: var(--primary-text-color);
     outline: none;  /* Fixed outline value */
+    resize: none;
+    overflow-y: auto;
     transition: border-color 0.2s, box-shadow 0.2s;
 }
 
@@ -301,19 +308,17 @@ body {
 }
 
 .search-input:focus {
-    border-color: var(--input-focus-border);
-    box-shadow: 0 0 0 4px rgba(128, 189, 255, 0.25);
+    border-color: #3f3f3f;
 }
 
 .send-btn {
     position: absolute;
-    right: 8px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 40px;
-    height: 40px;
-    background-color: var(--action-button-bg);
-    color: var(--action-button-text);
+    right: 12px;
+    bottom: 12px;
+    width: 32px;
+    height: 32px;
+    background-color: #ffffff;
+    color: #000000;
     border: none;
     border-radius: 50%;
     display: flex;
@@ -323,97 +328,155 @@ body {
     transition: transform 0.2s ease;
 }
 
+/* Hairline ring evens out the harsh white-on-black circle edge. */
+.send-btn::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+    pointer-events: none;
+}
+
+.send-btn:focus {
+    outline: none;
+}
+
+.send-btn:focus-visible {
+    outline: 2px solid #3f3f3f;
+    outline-offset: 2px;
+}
+
 .send-btn .icon {
     display: block;
     transition: opacity 0.2s;
-    width: 20px;
-    height: 20px;
-    right: 20px;
+    width: 16px;
+    height: 16px;
 }
 
-.send-btn .spinner {
-    display: none;
-    border: 3px solid rgba(255, 255, 255, 0.3);
-    border-left-color: #fff;
-    border-radius: 50%;
-    width: 20px;
-    height: 20px;
-    animation: spin 1s linear infinite;
-}
-
-.send-btn.loading .icon {
-    display: none;
-}
-
-.send-btn.loading .spinner {
-    display: block;
+.send-btn.stop {
+    background-color: #ef4444;
+    color: #ffffff;
 }
 
 .send-btn:hover {
-    transform: translateY(-50%) scale(1.1);
+    transform: scale(1.1);
 }
 
-@keyframes spin {
+
+/* Tool activity rows, interleaved chronologically in the thread */
+.tool-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--secondary-text-color);
+    min-width: 0;
+    padding: 3px 0;
+}
+
+.tool-name {
+    color: var(--primary-text-color);
+    font-weight: 500;
+    flex-shrink: 0;
+}
+
+.tool-detail {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tool-spin {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 2px solid var(--border-color);
+    border-top-color: var(--input-focus-border);
+    animation: rot 0.8s linear infinite;
+    flex-shrink: 0;
+}
+
+@keyframes rot {
     to { transform: rotate(360deg); }
 }
 
-
-.log-wrapper {
-    position: relative;
-    margin-top: 20px;
-    text-align: left;
+.tool-check {
+    width: 14px;
+    height: 14px;
+    color: #34d399;
+    display: none;
+    flex-shrink: 0;
 }
 
-.latest-log {
-    font-family: monospace;
-    font-size: 0.9em;
-    color: var(--primary-text-color);
-    background-color: var(--surface-color);
+.tool-row.done .tool-spin { display: none; }
+.tool-row.done .tool-check { display: block; }
+
+/* Live model reasoning trace; collapses once answer text starts. */
+.reasoning-panel {
+    width: 100%;
+    text-align: left;
+    margin-top: 20px;
     border: 1px solid var(--border-color);
     border-radius: 5px;
-    padding: 10px;
-    padding-right: 40px; /* Space for the button */
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    background-color: var(--background-color);
+    font-size: 0.85rem;
 }
 
-.toggle-logs-btn {
-    position: absolute;
-    right: 10px;
-    top: 50%;
-    transform: translateY(-50%);
-    background: none;
-    border: none;
+.reasoning-panel summary {
     cursor: pointer;
-    padding: 5px;
+    padding: 8px 12px;
+    color: var(--secondary-text-color);
+    font-weight: 500;
+    user-select: none;
 }
 
-.log-history {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
-    background-color: var(--surface-color);
-    border: 1px solid var(--border-color);
-    border-top: none;
-    border-radius: 0 0 5px 5px;
-    max-height: 150px;
+.reasoning-body {
+    max-height: 180px;
     overflow-y: auto;
-    z-index: 10;
-}
-
-.log-history p {
+    padding: 4px 12px 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
     font-family: monospace;
-    font-size: 0.9em;
-    color: var(--primary-text-color);
-    margin: 0;
-    padding: 5px 10px;
-    border-bottom: 1px solid var(--border-color);
+    line-height: 1.55;
+    color: var(--muted-text-color);
+    border-top: 1px solid var(--border-color);
 }
 
-.log-history p:last-child {
-    border-bottom: none;
+/* Progressive token output, rendered as markdown while streaming */
+.live-report {
+    width: 100%;
+    text-align: left;
+    word-break: break-word;
+    font-size: 15px;
+    line-height: 1.7;
+    color: var(--primary-text-color);
+}
+
+.live-report code {
+    background-color: var(--background-color);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 0.9em;
+}
+
+.stream-cursor {
+    display: inline-block;
+    color: var(--input-focus-border);
+    animation: blink 1s step-start infinite;
+}
+
+@keyframes blink {
+    50% { opacity: 0; }
+}
+
+.error {
+    color: #f87171;
+}
+
+.notice {
+    color: var(--secondary-text-color);
 }
 
 .report-container {
@@ -487,12 +550,60 @@ body {
     flex-wrap: wrap;
 }
 
+/* Chat mode: user bubbles right, progress thread left, input docked bottom */
+.content-wrapper.chatting {
+    align-items: stretch;
+}
+
+.content-wrapper.chatting .prompt-pills {
+    display: none;
+}
+
+.user-bubble {
+    align-self: flex-end;
+    max-width: 78%;
+    background-color: var(--action-button-bg);
+    color: var(--action-button-text);
+    padding: 10px 16px;
+    border-radius: 18px 18px 4px 18px;
+    font-size: 0.95rem;
+    line-height: 1.5;
+    text-align: left;
+    word-break: break-word;
+}
+
+.assistant-msg {
+    align-self: stretch;
+    width: 100%;
+}
+
+body.docked .search-form-wrapper {
+    position: fixed;
+    bottom: 12px;
+    /* Content area centers in the space left of a visible sidebar */
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+    z-index: 50;
+    background-color: var(--background-color);
+    padding-top: 8px;
+}
+
+body.docked:has(.sidebar.visible) .search-form-wrapper {
+    left: calc(50% - 160px);
+}
+
+body.docked .content-wrapper {
+    padding-bottom: 96px;
+}
+
+
 .prompt-pill {
-    background-color: var(--surface-color);
+    background-color: transparent;
     border: 1px solid var(--border-color);
-    border-radius: 20px;
-    padding: 5px 15px;
-    font-size: 0.9rem;
+    border-radius: 999px;
+    padding: 7px 16px;
+    font-size: 0.85rem;
     color: var(--secondary-text-color);
     cursor: pointer;
     transition: background-color 0.2s, border-color 0.2s;
@@ -500,6 +611,6 @@ body {
 
 .prompt-pill:hover {
     background-color: var(--surface-hover);
-    border-color: #475569;
+    border-color: #3f3f3f;
     color: var(--primary-text-color);
 }
