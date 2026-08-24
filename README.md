@@ -1,7 +1,7 @@
 # LangGraph Deep Research Agent
 
 ![Build Status](https://img.shields.io/badge/build-passing-brightgreen)
-![Version](https://img.shields.io/badge/version-0.3.0-blue)
+![Version](https://img.shields.io/badge/version-0.2.0-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 ## Description
@@ -23,7 +23,7 @@ The agent first decomposes a topic into a research outline of subquestions, then
 - **Bounded Work:** Limits academic queries, papers, analyzed web sources, iterations, and figure count to keep runs predictable.
 - **No Semantic Embeddings:** Citation matching uses stored text chunks and deterministic keyword overlap.
 - **Honest Reporting:** Unanswered subquestions are stated explicitly rather than papered over; conflicting sources are noted as conflicts.
-- **Web UI:** Modern web interface with real-time progress tracking.
+- **Streaming Chat UI:** Chat-style interface where report text streams token by token, model thinking traces appear in a collapsible reasoning panel, each tool call gets a live status row, and a Stop button cancels the in-flight run server-side.
 - **Exportable Reports:** Export reports as Markdown or standalone HTML files.
 
 ## Tech Stack
@@ -130,6 +130,8 @@ PRIMARY_LLM=kilo  # or gemini
 
 `PRIMARY_LLM` selects the first provider. The other configured provider is used as a temporary fallback when the primary provider is rate-limited or unavailable. `GEMINI_API_KEY` is also accepted as an alias for `GOOGLE_API_KEY`.
 
+Optional: `KILO_REASONING_EFFORT` forwards a reasoning-effort setting to reasoning-capable Kilo models so their thinking traces stream into the UI.
+
 ## Usage
 
 ### Command Line
@@ -145,6 +147,23 @@ uv run deep-research-server
 ```
 
 Then open <http://localhost:8000> in your browser.
+
+### HTTP API
+
+The server also exposes a JSON/SSE API:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/research` | Start a run; returns an SSE stream with progress, token (`token`), and reasoning (`reasoning`) events |
+| `POST` | `/research/{id}/stop` | Cancel an in-flight run |
+| `GET` | `/research/{id}` | Fetch a previous result by ID |
+| `GET` | `/research-history` | List past research runs |
+| `GET` | `/source-content?url=...` | Readable text for a source URL (citation previews) |
+| `GET` | `/preview` and `/export/{id}` | Preview / export a report (Markdown or HTML) |
+| `GET` | `/v1/models` | OpenAI-compatible model discovery for the configured backends |
+| `GET` | `/health` | Health check |
+
+Rate limits: 5 research starts/minute, 30 source-content reads/minute.
 
 ## Running Tests
 
